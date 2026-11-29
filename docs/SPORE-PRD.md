@@ -1,15 +1,15 @@
-# SPORE — Product Requirements Document
+# Spore — Product Requirements Document
 
-**Version:** 0.3 · First playable POC  
+**Version:** 0.5 · First playable POC  
 **Target:** TrimUI Brick / NextUI · MIDI-first  
 **Status:** Implementation proposal; hardware and musical gates require owner validation. See §9 for the amendment log.  
-**Name:** SPORE is an internal working title only. Choose and check a distinct public name before release (MYCELIUM is a candidate, not a cleared name).
+**Name:** Spore is an internal working title only. Choose and check a distinct public name before release (MYCELIUM is a candidate, not a cleared name).
 
 ## 1. Product and validation goal
 
-SPORE is a gamepad-native spatial dataflow instrument. Build musical machines by placing operators on a grid; moving pulses carry integer values, interact with operators and produce MIDI. Machines can reconfigure other machines while playing.
+Spore is a gamepad-native spatial dataflow instrument. Build musical machines by placing operators on a grid; moving pulses carry integer values, interact with operators and produce MIDI. Machines can reconfigure other machines while playing.
 
-Closest prior art: [Arcologies](https://northern-information.github.io/arcologies-docs/) (stationary cells, moving signals, ports). [ORCA](https://github.com/hundredrabbits/Orca) and [Teletype](https://monome.org/docs/teletype/) inspire arithmetic and composable control. SPORE's proposed distinction is integer-valued moving pulses, spatial arithmetic and live parameter modulation on an inexpensive gamepad handheld. The POC is a dataflow instrument, not an artificial-life simulation.
+Closest prior art: [Arcologies](https://northern-information.github.io/arcologies-docs/) (stationary cells, moving signals, ports). [ORCA](https://github.com/hundredrabbits/Orca) and [Teletype](https://monome.org/docs/teletype/) inspire arithmetic and composable control. Spore's proposed distinction is integer-valued moving pulses, spatial arithmetic and live parameter modulation on an inexpensive gamepad handheld. The POC is a dataflow instrument, not an artificial-life simulation.
 
 **Core loop:** place → connect through space → listen → perturb → refine. No typing, tracks, piano roll or synth editor.
 
@@ -88,31 +88,31 @@ Handle available OS lifecycle hooks and SIGTERM/SIGINT using safe shutdown signa
 
 ## 5. Gamepad and presentation
 
+Controls, layout, type sizes and themes are defined by [ADR 0001](adr/0001-gamepad-ui.md), which replaces the v0.3 chord table. In short:
+
 | Input | Action |
 |---|---|
 | D-pad | Cursor/menu navigation; repeat on hold |
-| A | Place palette operator on empty cell; on occupied cell select it for inspection and set the palette to its type |
-| B | Erase; cancel in menus |
-| X | Rotate mounting clockwise on SOURCE and modulatable operators; TURN also rotates authored and runtime outgoing headings +90° independently of mounting. On FORK toggle branch R/L; on COUNT/OUTPUT no action (show N/A). |
-| Y | Open compact operator palette; D-pad select, A confirm, B cancel |
-| L1/R1 | Edit selected primary parameter, including TURN absolute heading (wrap 0–3); initial repeat after 350 ms, accelerate from 1 to 5 steps per repeat for numeric ranges after 1 s. No action for parameterless operators. |
-| L2 + D-pad | Inject value-0 pulse in chosen direction while playing; no cursor motion and no implicit facing; one injection per direction press |
-| R2 | Inspect secondary settings (OUTPUT octave); on other cells show live values |
-| Hold A + D-pad | Grab occupied cell, choose empty destination, release A to commit; B cancels. No overwrite. |
-| L2 + B | Undo last authored grid edit (one level); no simulation rewind |
-| L2 + R2 | PANIC, global priority |
-| START / SELECT | Play/pause / world settings (tempo, gate, root, scale, device, clock out, save/load/reset) |
-| MENU (hold 1 s) | Clean exit to NextUI; short press does not exit |
+| Hold Y + D-pad | Jump the cursor to the next beat line (every 4 cells) |
+| A | Empty cell: operator popup (last used preselected; A places). Occupied cell: edit dialog (value, octave, change type) |
+| B | Occupied cell: action popup, MOVE (preselected) or ERASE. Back in every popup, dialog and mode |
+| X | Rotate clockwise (TURN also turns heading; FORK toggles R/L) |
+| L1/R1 | Primary value −/+; repeat after 350 ms, ×5 steps after 1 s (TURN always ±1) |
+| L2 | Undo (one level) |
+| R2 | Aim mode: each D-pad press injects a value-0 pulse that way while playing; B/R2 leave |
+| START | Play/stop (stop silences all notes) |
+| SELECT | Toggle info strip |
+| MENU | Main menu: tempo, gate, root, scale, theme, load, reset, panic, controls, exit |
 
-Chord recognition suppresses constituent actions; use release/hold handling to distinguish tap A from grab. R2 alone acts on release, so a panic chord started with R2 never triggers inspect. Edits are atomic at tick boundaries; while paused they apply immediately. Move retains authored settings, resets moved operator runtime state; undo restores previous authored cells and resets their runtime state, does not replay or restore pulses. Manual parameter edit starts from the displayed runtime value and writes both authored and runtime values. Group a held repeat into one undo transaction. Confirm load/reset; loading stops playback. Tempo applies at next tick boundary, scale/root/gate at next note; already-sent notes retain their scheduled Note Off.
+No two-button chords for edits. Erase is never one press (B, ↓, A). Move (from the B popup) and Aim are explicit modes with an accent frame; B always leaves. Edits are atomic at tick boundaries; while paused they apply immediately. Move retains authored settings and resets the moved operator's runtime state; undo restores previous authored cells and resets their runtime state, without replaying or restoring pulses. Manual parameter edits start from the displayed runtime value and write both authored and runtime values. A held repeat is one undo step. Load, reset and exit need A twice; loading stops playback. Tempo applies at the next tick boundary, scale/root/gate at the next note; already-sent notes keep their scheduled Note Off.
 
-**Art:** pixel art, ASCII-inspired bitmap glyphs, limited phosphor palette with amber accents, hard edges, functional dithering as fading activity trails. Make mounting/control side and TURN's runtime arrow distinct by shape, not color. Show selected operator's authored/live values, last input, MIDI/transport/overflow status; never hide critical glyphs behind trails.
-
-Logical 512 × 384, integer nearest-neighbor scale. Provisional 16 × 12 with 26 px cells, leaving 72 logical vertical pixels for HUD/inspector. M0 compares static 16 × 12 (26 px cells) and 20 × 14 (22 px cells; 26 px would exceed 512 px width) mockups on the actual display. Owner approves legibility of font, glyph, port, heading and pulse at normal holding distance before committing dimensions; prefer 16 × 12, no scrolling in POC. Store dimensions in save format.
+**Presentation:** native 1024 × 768; the 16 × 12 grid fills the screen with 64 px cells (this settles the 16 × 12 vs 20 × 14 question). Everything else is a dismissible dialog, toast or info strip. Integer-scaled 5×7 bitmap text: 28 px minimum for sentences, 21 px only for in-cell values. Three curated 9-slot palettes (PAPER default, SUN, NIGHT) used as background/foreground pairs, with an accent reserved for sound and attention. A pulse fills its cell in a muted grey with its value and steps once per tick, leaving a 4 px dithered trail; operators are never inverted; an OUTPUT playing a note turns accent with the note name. No grid lines: a dot per cell, a cross every 4 cells. Mounting, control port, TURN's runtime arrow and pulses stay distinct by shape, not color.
 
 ## 6. Persistence and implementation
 
 One versioned local JSON world: `format_version`, dimensions, authored cells (type, mounting, parameters, output octave), BPM, gate, root, scale and seed. Do not save MIDI device, transient pulses, counters, PRNG position or modulated runtime values. Save atomically (temporary file + rename); validate all fields and version before replacing current world. Failed load retains current world. Device/clock preference separate from world.
+
+**Current state (v0.5):** autosave only, no named slots. The world is written to `world.json` in the Pak folder about 1 s after the last edit and on exit, from the UI thread, and restored on the next launch. A file that fails validation is renamed to `world.json.bad` and the app starts from the `pulse` machine. The palette choice lives in `spore.cfg`, separate from the world.
 
 C++17, SDL2 bitmap renderer, ALSA RawMIDI and Mac bridge on Brick. No kernel changes. Independent deterministic simulation, monotonic absolute-deadline scheduler, backend interface for desktop/Brick/mock MIDI. Rendering never drives time.
 
@@ -167,3 +167,9 @@ Do not add a synth, a network protocol beyond the existing bridge, autonomous ce
 - Missed-deadline policy changed from pause to drop-and-count, with pause only on sustained lag; I/O kept off the scheduler thread.
 - DELAY and control-port model made explicit M1 decisions. A on occupied cell defined. R2 acts on release. 20 × 14 mockup uses 22 px cells.
 - Gate status recorded.
+
+**v0.4 (2026-11-29)**
+- §5 replaced by [ADR 0001](adr/0001-gamepad-ui.md) (rev 2: B action popup, X rotate, Y beat jump, value chips, 9-slot palettes): full-screen 1024 × 768 grid with 64 px cells, dialogs instead of permanent panels, no chords (Move and Aim modes), larger type, light theme by default. The M0 grid-size comparison is no longer needed; legibility is checked by the ADR's validation instead.
+
+**v0.5 (2026-11-29)**
+- §6: autosave and restore-on-boot implemented (format_version 1); named save/load slots deferred. Default first-launch world is the minimal `pulse` machine instead of `starter`.

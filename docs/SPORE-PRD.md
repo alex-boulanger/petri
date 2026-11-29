@@ -1,8 +1,8 @@
 # SPORE — Product Requirements Document
 
-**Version:** 0.2 · First playable POC  
+**Version:** 0.3 · First playable POC  
 **Target:** TrimUI Brick / NextUI · MIDI-first  
-**Status:** Implementation proposal; hardware and musical gates require owner validation.  
+**Status:** Implementation proposal; hardware and musical gates require owner validation. See §9 for the amendment log.  
 **Name:** SPORE is an internal working title only. Choose and check a distinct public name before release (MYCELIUM is a candidate, not a cleared name).
 
 ## 1. Product and validation goal
@@ -19,14 +19,19 @@ Closest prior art: [Arcologies](https://northern-information.github.io/arcologie
 
 - One fixed grid (provisional 16 × 12); editable during playback; internal 40–200 BPM clock, one tick per sixteenth note.
 - Ten operators, feedback, parameter modulation, manual injection, one starter world, one save slot, move and one-step undo.
-- USB MIDI OUT, channels 1–16, major/minor, global tonic, configurable output octave; optional MIDI Clock OUT. No instrument roles hardcoded.
-- Desktop: real MIDI output (ALSA on Linux, CoreMIDI on macOS if that is the owner's development host; use a small existing library such as RtMidi where appropriate), plus a mock sink for tests. No requirement to support every desktop OS.
+- MIDI OUT, channels 1–16, major/minor/major pentatonic/minor pentatonic, global tonic, global gate length, configurable output octave; optional MIDI Clock OUT. No instrument roles hardcoded.
+- Desktop: real MIDI output through CoreMIDI on macOS (reuse the CoreMIDI code in `scripts/mac-midi-bridge.c`; ALSA on Linux only if needed), plus a mock sink for tests. No requirement to support every desktop OS; no new MIDI library dependency.
 
-**Brick connection:** use the top/rear USB-C HOST port and a class-compliant USB MIDI device. The bottom charging/OTG port and USB gadget/device mode are out of scope. Budget conservatively for at most 500 mA of USB data-mode power; verify actual host power and the connected device's rated demand. Use a self-powered synth or a compliant powered hub for higher draw. Never assume a bus-powered synth will work.
+**Brick transports:** two supported backends behind one interface.
 
-M0 probe Pak must log NextUI/kernel version, USB enumeration (if `lsusb` exists), `/proc/asound/cards`, `/dev/snd/midiC*`, `lsmod | grep snd_usb` (if available), ALSA RawMIDI open/write results and errors. Built-in drivers may not appear in `lsmod`. Include an explicit user-triggered, low-velocity Note On/Off test, panic and display/input diagnostic. Write a readable report to a documented SD-card path. The owner runs it on the actual Brick and confirms the audible result; the agent cannot substitute a simulated pass.
+- **USB host (standalone target):** top/rear USB-C HOST port, class-compliant USB MIDI device, ALSA RawMIDI. Budget conservatively for at most 500 mA of USB data-mode power; verify actual host power and the connected device's rated demand. Use a self-powered synth or a compliant powered hub for higher draw. Never assume a bus-powered synth will work. Not yet verified with a real MIDI device.
+- **Mac bridge (verified):** bottom USB-C to a Mac; ADB `forward tcp:19876`; the Brick writes raw MIDI bytes to localhost TCP and `mac-midi-bridge` exposes a CoreMIDI source. Verified on hardware in the GEN-BRICK POC (Note On/Off and CC cleanup received). Requires the Mac helper running; this transport is for development and laptop-attached play, not standalone use.
 
-**Failure policy:** if host MIDI fails, check cable, power, enumeration, permissions and existing userspace/kernel support. Do not change kernel or OS. Continue desktop musical experiments, but block the Brick MIDI milestone. If failure persists, stop and request a product decision; a network MIDI bridge is the preferred next experiment, not an automatic dependency. No internal synth or network stack in this POC.
+USB gadget/device MIDI on the bottom port is out of scope (the kernel has `CONFIG_USB_CONFIGFS_F_MIDI` disabled).
+
+M0 probe Pak extends the existing `--midi-list`/`--midi-test` commands and must log NextUI/kernel version, USB enumeration (if `lsusb` exists), `/proc/asound/cards`, `/dev/snd/midiC*`, `lsmod | grep snd_usb` (if available), ALSA RawMIDI open/write results and errors. Built-in drivers may not appear in `lsmod`. Include an explicit user-triggered, low-velocity Note On/Off test, panic and display/input diagnostic. Write a readable report to a documented SD-card path. The owner runs it on the actual Brick and confirms the audible result; the agent cannot substitute a simulated pass.
+
+**Failure policy:** if USB host MIDI fails, check cable, power, enumeration, permissions and existing userspace/kernel support. Do not change kernel or OS. Continue on desktop and the Mac bridge; block only the standalone USB-host acceptance item. If failure persists, stop and request a product decision. No internal synth, and no network stack beyond the existing localhost TCP bridge client.
 
 **Out of scope:** USB gadget, MIDI IN/clock IN, musical CC modulation (safety CCs excepted), internal audio, moving/reproducing operators, procedural levels, campaign, multiworld browser, Ableton/modular templates and direct CV.
 
@@ -34,7 +39,7 @@ M0 probe Pak must log NextUI/kernel version, USB enumeration (if `lsusb` exists)
 
 A pulse has a cell, cardinal heading and signed 16-bit integer value. Empty cells pass pulses unchanged. Each tick moves pulses one cell; leaving the grid destroys them. No edge wrapping. Use wider arithmetic intermediates and saturate to −32768…32767. Define `mod(x,n) = x - n*floor(x/n)` for positive n, including negative x.
 
-An operator has authored settings and separate runtime state. Mounting orientation is N/E/S/W (0/1/2/3); default E. For modulatable operators, the control port is the side to the left of mounting (N for E). Arrival side means the side of the cell the pulse enters, not its travel heading. An arrival on the control side is consumed and updates the primary runtime parameter; all other arrivals are data. Manual mounting rotation changes the control port. Modulation never changes mounting. Empty cells, COUNT, FORK and OUTPUT have no control port.
+An operator has authored settings and separate runtime state. Mounting orientation is N/E/S/W (0/1/2/3); default E. For modulatable operators, the control port is the side to the left of mounting (N for E). Arrival side means the side of the cell the pulse enters, not its travel heading. An arrival on the control side is consumed and updates the primary runtime parameter; all other arrivals are data. Briefly mark each consumed control arrival on the operator's control side so a swallowed pulse is visible. Unless stated otherwise, a data operator emits its result on the pulse's incoming heading. SOURCE consumes all data; EVERY destroys non-passing hits. Manual mounting rotation changes the control port. Modulation never changes mounting. Empty cells, COUNT, FORK and OUTPUT have no control port.
 
 | Glyph | Operator | Data behavior | Primary parameter (default) |
 |---|---|---|---|
@@ -49,26 +54,28 @@ An operator has authored settings and separate runtime state. Mounting orientati
 | R | RANDOM | Replace input with uniform integer in [0,N−1] | N 1–128 (4) |
 | O | OUTPUT | Request MIDI note and pass input unchanged | Channel 1–16 (1), manual only |
 
-SOURCE, TURN, ADD, MULT, MOD, EVERY and RANDOM are modulatable. Control input v maps to `min + mod(v-min,max-min+1)` (in-range values remain unchanged; zero wraps to the maximum for positive-only ranges). Manual edits clamp. COUNT wraps independently; arithmetic saturates; use MOD for periodic arithmetic. EVERY has a hit counter initially 0; increment before testing divisibility; retain count when N changes (use unsigned 64-bit count). SOURCE uses global phase, including the tick on which a new period takes effect. Tick 0 emits immediately when playing starts.
+SOURCE, TURN, ADD, MULT, MOD, EVERY and RANDOM are modulatable. Control input v maps to `min + mod(v-min,max-min+1)` (in-range values remain unchanged; zero wraps to the maximum for positive-only ranges, so a raw SOURCE pulse sets e.g. period 64; the inspector shows the resulting value). Manual edits clamp. COUNT wraps independently; arithmetic saturates; use MOD for periodic arithmetic. EVERY has a hit counter initially 0; increment before testing divisibility; retain count when N changes (use unsigned 64-bit count). SOURCE uses global phase, including the tick on which a new period takes effect. Tick 0 emits immediately when playing starts.
 
-**Intentional POC constraint:** cardinal-only closed feedback paths have even lengths. Odd source periods remain available. Defer a one-tick DELAY operator unless listening tests establish it as necessary; do not silently add it.
+**Intentional POC constraint:** cardinal-only closed feedback paths have even lengths, so 5-, 7- or 9-step feedback loops are impossible. Odd source periods remain available. Whether to add a one-tick DELAY operator is an explicit M1 listening decision, recorded in the decision record; do not add it outside that decision.
 
 ### Deterministic tick contract
 
 1. Apply queued player edits in input order, including injections. Injected pulses join the initial pulse set at the cursor with value 0 and chosen heading; they move on this tick without processing the origin cell.
-2. Move existing pulses to adjacent cells. Discard off-grid arrivals. Resolve duplicate arrivals to the same cell/incoming side before processing (first wins, existing pulse before injection); rejected arrivals have no state or RNG effects.
+2. Move existing pulses to adjacent cells. Discard off-grid arrivals. Step 5 leaves existing pulses unique per cell/heading, so only injections can collide on arrival: an injection that reaches the same cell/incoming side as an existing pulse or an earlier injection is discarded. Rejected arrivals have no state or RNG effects.
 3. In row-major cell order (top-to-bottom, left-to-right), process control arrivals in N/E/S/W arrival-side order; last wins. Complete all control updates before processing any data.
 4. Process data in the same cell/side order, updating counters and RNG and collecting note requests. FORK emits forward before branch. Then emit due SOURCE pulses in row-major order. All outgoing pulses stay at the current cell until next tick.
 5. Resolve outgoing collisions: first generated pulse per cell/heading wins. Keep at most 256 outgoing pulses by row-major cell order then N/E/S/W heading. Dropped outgoing pulses do not roll back operator state, RNG or note requests. Show overflow/dropped-event status. Deduplicate/cap MIDI requests as below.
 6. Publish immutable render snapshot and increment tick. No drawing or MIDI device access inside the simulation.
 
-Use a specified PRNG (xorshift32, shifts 13/17/5 on uint32, nonzero seed, rejection sampling for unbiased bounded integers). Same authored world, seed and tick-indexed actions must produce identical events on host and Brick. Bound work and queues; feedback is intentional, never an excuse for unbounded processing.
+Use a specified PRNG (xorshift32, shifts 13/17/5 on uint32, nonzero seed, rejection sampling for unbiased bounded integers, capped at 32 attempts and then falling back to plain modulo so work stays bounded). One world PRNG is consumed in processing order, so an edit elsewhere in the layout can change a RANDOM's sequence; this is accepted. Same authored world, seed and tick-indexed actions must produce identical events on host and Brick. Bound work and queues; feedback is intentional, never an excuse for unbounded processing.
 
 ## 4. MIDI and transport
 
-OUTPUT maps integer degrees into a three-octave window relative to its base octave: with L scale degrees, `d = mod(value + L, 3*L) - L`; note = tonic MIDI pitch at base octave + `12*floor(d/L)` + scale[mod(d,L)]. C4 = MIDI 60; C major degree −1 = B3. Output octave 2–6, default 4. Root C–B; default C minor. Do not clamp accumulating degrees to MIDI 127; mapping remains musical and cyclic.
+OUTPUT maps integer degrees into a three-octave window relative to its base octave: with L scale degrees, `d = mod(value + L, 3*L) - L`; note = tonic MIDI pitch at base octave + `12*floor(d/L)` + scale[mod(d,L)]. C4 = MIDI 60; C major degree −1 = B3. Output octave 2–6, default 4. Root C–B; default C minor. Scales: major and natural minor (L = 7), major and minor pentatonic (L = 5). Do not clamp accumulating degrees to MIDI 127; mapping remains musical and cyclic.
 
-Fixed velocity 100, gate 50% of the current tick initially. Keep both centralized so listening tests can justify changing them; no velocity/gate modulation UI in POC. Deduplicate identical channel/pitch requests within each tick (first wins), then cap at **8 Note Ons per tick**, in request order. Different pitches may overlap; if already active, send its Note Off before retrigger. Never drop required Note Offs to meet the cap. Bound queues, prioritize cleanup over new notes, stop on transport write failure. At high event density, DIN serialization can still introduce audible timing spread; do not promise sample accuracy.
+Fixed velocity 100. Gate is a global world setting, 10–200% of a tick in 10% steps, default 50%; it applies to notes requested after the change. Keep velocity and gate centralized; no per-operator velocity/gate and no gate modulation in POC. Deduplicate identical channel/pitch requests within each tick (first wins), then cap at **8 Note Ons per tick**, in request order. Different pitches may overlap; if already active, send its Note Off before retrigger. Never drop required Note Offs to meet the cap. Bound queues, prioritize cleanup over new notes, stop on transport write failure. At high event density, DIN serialization can still introduce audible timing spread; do not promise sample accuracy.
+
+**Layering:** a transport backend (USB host ALSA, Mac bridge, desktop CoreMIDI, mock) only opens, writes bytes and reports connection/write failure. A MIDI scheduler above it owns timestamps, active-note tracking, Note Off scheduling, bounded queues with cleanup priority, clock output and all-16-channel CC120/123 cleanup.
 
 Optional Clock OUT sends F8 at 24 PPQN (six clocks per simulation tick), FA on fresh start, FB on resume and FC on pause/stop. Use the same monotonic scheduler; no clock while stopped. Keep clock out disabled by default. No clock input or DAW synchronization claims.
 
@@ -84,7 +91,7 @@ Handle available OS lifecycle hooks and SIGTERM/SIGINT using safe shutdown signa
 | Input | Action |
 |---|---|
 | D-pad | Cursor/menu navigation; repeat on hold |
-| A | Place palette operator on empty cell; on occupied cell inspect/select its type |
+| A | Place palette operator on empty cell; on occupied cell select it for inspection and set the palette to its type |
 | B | Erase; cancel in menus |
 | X | Rotate mounting clockwise on SOURCE and modulatable operators; TURN also rotates authored and runtime outgoing headings +90° independently of mounting. On FORK toggle branch R/L; on COUNT/OUTPUT no action (show N/A). |
 | Y | Open compact operator palette; D-pad select, A confirm, B cancel |
@@ -94,29 +101,35 @@ Handle available OS lifecycle hooks and SIGTERM/SIGINT using safe shutdown signa
 | Hold A + D-pad | Grab occupied cell, choose empty destination, release A to commit; B cancels. No overwrite. |
 | L2 + B | Undo last authored grid edit (one level); no simulation rewind |
 | L2 + R2 | PANIC, global priority |
-| START / SELECT | Play/pause / world settings (tempo, root, scale, device, clock out, save/load/reset) |
+| START / SELECT | Play/pause / world settings (tempo, gate, root, scale, device, clock out, save/load/reset) |
 | MENU (hold 1 s) | Clean exit to NextUI; short press does not exit |
 
-Chord recognition suppresses constituent actions; use release/hold handling to distinguish tap A from grab. Edits are atomic at tick boundaries; while paused they apply immediately. Move retains authored settings, resets moved operator runtime state; undo restores previous authored cells and resets their runtime state, does not replay or restore pulses. Manual parameter edit starts from the displayed runtime value and writes both authored and runtime values. Group a held repeat into one undo transaction. Confirm load/reset; loading stops playback. Tempo applies at next tick boundary, scale/root at next note; already-sent notes retain their scheduled Note Off.
+Chord recognition suppresses constituent actions; use release/hold handling to distinguish tap A from grab. R2 alone acts on release, so a panic chord started with R2 never triggers inspect. Edits are atomic at tick boundaries; while paused they apply immediately. Move retains authored settings, resets moved operator runtime state; undo restores previous authored cells and resets their runtime state, does not replay or restore pulses. Manual parameter edit starts from the displayed runtime value and writes both authored and runtime values. Group a held repeat into one undo transaction. Confirm load/reset; loading stops playback. Tempo applies at next tick boundary, scale/root/gate at next note; already-sent notes retain their scheduled Note Off.
 
 **Art:** pixel art, ASCII-inspired bitmap glyphs, limited phosphor palette with amber accents, hard edges, functional dithering as fading activity trails. Make mounting/control side and TURN's runtime arrow distinct by shape, not color. Show selected operator's authored/live values, last input, MIDI/transport/overflow status; never hide critical glyphs behind trails.
 
-Logical 512 × 384, integer nearest-neighbor scale. Provisional 16 × 12 with 26 px cells, leaving 72 logical vertical pixels for HUD/inspector. M0 compares static 16 × 12 and 20 × 14 mockups on the actual display. Owner approves legibility of font, glyph, port, heading and pulse at normal holding distance before committing dimensions; prefer 16 × 12, no scrolling in POC. Store dimensions in save format.
+Logical 512 × 384, integer nearest-neighbor scale. Provisional 16 × 12 with 26 px cells, leaving 72 logical vertical pixels for HUD/inspector. M0 compares static 16 × 12 (26 px cells) and 20 × 14 (22 px cells; 26 px would exceed 512 px width) mockups on the actual display. Owner approves legibility of font, glyph, port, heading and pulse at normal holding distance before committing dimensions; prefer 16 × 12, no scrolling in POC. Store dimensions in save format.
 
 ## 6. Persistence and implementation
 
-One versioned local JSON world: `format_version`, dimensions, authored cells (type, mounting, parameters, output octave), BPM, root, scale and seed. Do not save MIDI device, transient pulses, counters, PRNG position or modulated runtime values. Save atomically (temporary file + rename); validate all fields and version before replacing current world. Failed load retains current world. Device/clock preference separate from world.
+One versioned local JSON world: `format_version`, dimensions, authored cells (type, mounting, parameters, output octave), BPM, gate, root, scale and seed. Do not save MIDI device, transient pulses, counters, PRNG position or modulated runtime values. Save atomically (temporary file + rename); validate all fields and version before replacing current world. Failed load retains current world. Device/clock preference separate from world.
 
-C++17, SDL2 bitmap renderer, ALSA RawMIDI on Brick. Reuse BRICKGEN bootstrap if present; verify `tg5040` toolchain and Pak packaging. No kernel changes. Independent deterministic simulation, monotonic absolute-deadline scheduler, backend interface for desktop/Brick/mock MIDI. Rendering never drives time. If scheduler misses a full tick, pause with an error rather than bursting queued notes. Keep code small; avoid general-purpose game engine or visual programming framework.
+C++17, SDL2 bitmap renderer, ALSA RawMIDI and Mac bridge on Brick. No kernel changes. Independent deterministic simulation, monotonic absolute-deadline scheduler, backend interface for desktop/Brick/mock MIDI. Rendering never drives time.
+
+**Reuse:** GEN-BRICK is deprecated. Reuse only its MIDI transport code (`src/midi.*`: ALSA RawMIDI enumeration/open/write, bridge client, `--midi-list`/`--midi-test`) and `scripts/mac-midi-bridge.c`, refactored behind the backend interface. Its sequencer, worker, UI, tests and Pak layout are not carried over; reuse the `tg5040` toolchain pin and Makefile targets only after checking them.
+
+**Missed deadlines:** if the scheduler misses a tick deadline, still simulate the tick (determinism) but drop its Note Ons, keep all Note Offs, resync to the next absolute deadline, count the miss and show it in the HUD. Never burst queued notes. Pause with an error only on sustained lag (provisionally more than 4 misses in 2 s). Save, load and log I/O never run on the scheduler thread; saving during playback is allowed. Keep code small; avoid general-purpose game engine or visual programming framework.
 
 ## 7. Milestones and acceptance
 
 | Gate | Deliverable and exit criteria |
 |---|---|
-| M0 — Hardware + readability | Reproducible desktop/ARM64 build, probe Pak, button/lifecycle diagnostics, static UI mockups. Owner confirms actual host MIDI Note On/Off and legibility; otherwise report blocked. |
-| M1 — Audible mechanics | Headless engine, ten operators, real desktop MIDI sink and thin keyboard/gamepad test harness. Audition reference machines and tune rules by ear; no polished UI required. Owner plays a five-minute jam and explicitly approves or requests changes before M2. |
-| M2 — First playable | Complete controller editor, inspector, live modulation, move/undo/injection, save/load, panic, MIDI scheduler and starter world. Use on Brick with real synth. |
-| M3 — Reliability | Hardware performance and fault tests, optional Clock OUT integration, clean Pak deployment and docs. Owner signs off. |
+| M0 — Hardware + readability | Reproducible desktop/ARM64 build, probe Pak (extending existing MIDI commands), button/lifecycle diagnostics, static UI mockups. Owner confirms MIDI Note On/Off on each transport tried and legibility; report each transport separately. |
+| M1 — Audible mechanics | Headless engine, ten operators, real desktop MIDI sink and thin keyboard/gamepad test harness. Audition reference machines and tune rules by ear; no polished UI required. Record decisions on DELAY and on the control-port model (keep "left of mounting" or change it). Owner plays a five-minute jam and explicitly approves or requests changes before M2. |
+| M2 — First playable | Complete controller editor, inspector, live modulation, move/undo/injection, save/load, panic, MIDI scheduler and starter world. Use on Brick with a real synth through either transport. |
+| M3 — Reliability | Hardware performance and fault tests on each transport used, standalone USB-host MIDI with a class-compliant device, optional Clock OUT integration, clean Pak deployment and docs. Owner signs off. |
+
+**Gate status at v0.3:** M0 Mac-bridge MIDI PASS (GEN-BRICK POC); M0 USB-host MIDI NOT RUN (only a dongle tested: no endpoint); M0 legibility NOT RUN; M1–M3 NOT RUN.
 
 M0 and M1 may proceed in parallel while awaiting physical results; no claim of Brick readiness or full UI build before both gates pass. Ship probe, logs, test instructions and a concise decision record. A coding agent must report `PASS`, `FAIL`, or `NOT RUN` for each gate; never invent physical results. Any change to the execution contract requires an explicit PRD amendment and updated tests.
 
@@ -130,7 +143,7 @@ M0 and M1 may proceed in parallel while awaiting physical results; no claim of B
 
 ### Tests
 
-- Unit/golden traces: global source phase and modulated period, EVERY hit semantics, orientation/ports, negative modulo/degrees, arithmetic bounds, PRNG, simultaneous control/data, ingress vs outgoing collisions, overload priority, feedback and duplicate MIDI notes. Verify no dropped Note Off and deterministic replay across host/target.
+- Unit/golden traces: global source phase and modulated period, EVERY hit semantics, orientation/ports, negative modulo/degrees, arithmetic bounds, PRNG, simultaneous control/data, injection arrival and outgoing collisions, overload priority, feedback, duplicate MIDI notes, pentatonic degree mapping, gate over 100% with same-pitch retrigger, bounded rejection sampling and missed-deadline policy. Verify no dropped Note Off and deterministic replay across host/target.
 - UI/save: gamepad-only build of reference worlds, move/undo, repeat acceleration, panic priority, safe exit, versioned round-trip and invalid save handling.
 - Hardware: 30-minute playback with live edits, normal pause/reset/exit, cable unplug mid-note then reconnect, sleep/resume, supported low-battery shutdown and NextUI termination (including forced kill). Test destructive lifecycle cases with disposable save and moderate sound level; record unsupported hooks as limitations. Verify no automatic restart, cleanup where possible, and recovery on reconnection/next launch. Confirm MIDI Clock OUT with receiving device if enabled; otherwise mark not run and leave disabled.
 
@@ -141,4 +154,16 @@ M0 and M1 may proceed in parallel while awaiting physical results; no claim of B
 - [OZMA](https://orumet.itch.io/ozma) and [TrimUI Brick Resources](https://github.com/sydilaxe/Trimui-Brick-Resources): useful MIDI/platform precedents, not proof on the owner's NextUI install.
 - [NextUI](https://github.com/LoveRetro/NextUI) and [C++ template](https://github.com/stefankn/trimui-brick-cpp-template): inspect compatibility and licenses before reuse.
 
-Do not add a synth, network protocol, autonomous cell motion or new operators to compensate for an unvalidated musical design. The goal is a small, playable instrument, not a complete platform.
+Do not add a synth, a network protocol beyond the existing bridge, autonomous cell motion or new operators to compensate for an unvalidated musical design. The goal is a small, playable instrument, not a complete platform.
+
+## 9. Amendment log
+
+**v0.3 (2026-11-29)**
+- Mac ADB bridge added as a supported, verified Brick transport; USB host stays the standalone target. Failure policy no longer blocks Brick work on USB host alone.
+- GEN-BRICK deprecated; only its MIDI transport layer and Mac helper are reused. Transport/scheduler layering specified. Desktop MIDI via existing CoreMIDI code, no new library.
+- Global gate setting (10–200%, saved in world) and pentatonic scales added.
+- Data-operator output heading and EVERY/SOURCE consumption stated; consumed control arrivals are shown; 0→max control wrap documented.
+- Ingress collision rule simplified to injections only; rejection sampling bounded; global-PRNG layout sensitivity accepted.
+- Missed-deadline policy changed from pause to drop-and-count, with pause only on sustained lag; I/O kept off the scheduler thread.
+- DELAY and control-port model made explicit M1 decisions. A on occupied cell defined. R2 acts on release. 20 × 14 mockup uses 22 px cells.
+- Gate status recorded.

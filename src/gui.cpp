@@ -30,7 +30,7 @@ namespace spore {
 namespace {
 
 constexpr int kW = 1024, kH = 768, kCell = 64, kBeat = 4;
-constexpr int kBody = 4, kTitle = 6, kSmall = 3; // font scales (ADR §5)
+constexpr int kBody = 4, kTitle = 6; // font scales (ADR §5)
 constexpr int kRow = 64;
 constexpr int64_t kMs = 1'000'000;
 
@@ -52,43 +52,176 @@ struct Palette {
 };
 constexpr Rgb hex(uint32_t v) { return {static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)}; }
 const Palette kPalettes[] = {
-    {"PAPER", hex(0xF4F1EA), hex(0x1B1B1B), hex(0x5A544B), hex(0xB5AD9E), hex(0xF4F1EA), hex(0x1B1B1B), hex(0xD9D3C7),
-     hex(0xFFFFFF), hex(0x1F5FBF)},
-    {"SUN", hex(0xFFFFFF), hex(0x000000), hex(0x5E5E5E), hex(0xA6A6A6), hex(0xFFFFFF), hex(0x000000), hex(0xDCDCDC),
-     hex(0xF3F3F3), hex(0xA3147A)},
-    {"NIGHT", hex(0x1C1F24), hex(0xF2F2EE), hex(0xA8ADB5), hex(0x545B66), hex(0x1C1F24), hex(0xF2F2EE), hex(0x353A42),
-     hex(0x2A2E35), hex(0xFF9A4D)},
+    // light: vermilion pulses, cobalt accent
+    {"PAPER", hex(0xF2EDE1), hex(0x141414), hex(0xC02F17), hex(0xB3A992), hex(0xF2EDE1),
+     hex(0x141414), hex(0xDCD5C6), hex(0xFBF8F1), hex(0x1C4FD6)},
+    // light, daylight contrast: emerald pulses, magenta accent
+    {"SUN", hex(0xFFFFFF), hex(0x000000), hex(0x007F5A), hex(0xA9A9A9), hex(0xFFFFFF),
+     hex(0x000000), hex(0xE2E2E2), hex(0xF4F4F4), hex(0xD10F78)},
+    // dark: mint pulses, orange accent
+    {"NIGHT", hex(0x0F1115), hex(0xF2F2EC), hex(0x3FE0B5), hex(0x40464F), hex(0x0F1115),
+     hex(0xF2F2EC), hex(0x2A2E36), hex(0x1A1D23), hex(0xFF8B3D)},
+    // dark indigo: pink pulses, acid-lime accent
+    {"VOLT", hex(0x15122A), hex(0xEEEAFF), hex(0xFF5CA8), hex(0x48416E), hex(0x15122A),
+     hex(0xEEEAFF), hex(0x2E2950), hex(0x1F1B3A), hex(0xD4FF3B)},
 };
 constexpr int kPaletteCount = sizeof(kPalettes) / sizeof(kPalettes[0]);
 
-// ---- 8x8 operator icons ----
-const char* icon(Op op) {
-    switch (op) {
-    case Op::Source: return "..XXXX.." ".X....X." "X..XX..X" "X.XXXX.X" "X.XXXX.X" "X..XX..X" ".X....X." "..XXXX..";
-    case Op::Turn:   return "...XX..." "..XXXX.." ".XXXXXX." "XX.XX.XX" "...XX..." "...XX..." "...XX..." "...XX...";
-    case Op::Fork:   return "XX....XX" "XX....XX" ".XX..XX." "..XXXX.." "...XX..." "...XX..." "...XX..." "...XX...";
-    case Op::Add:    return "...XX..." "...XX..." "...XX..." "XXXXXXXX" "XXXXXXXX" "...XX..." "...XX..." "...XX...";
-    case Op::Mult:   return "XX....XX" "XXX..XXX" ".XXXXXX." "..XXXX.." "..XXXX.." ".XXXXXX." "XXX..XXX" "XX....XX";
-    case Op::Mod:    return "XX....XX" "XX...XX." "....XX.." "...XX..." "..XX...." ".XX....." "XX....XX" "X.....XX";
-    case Op::Count:  return "......XX" "......XX" "...XX.XX" "...XX.XX" "XX.XX.XX" "XX.XX.XX" "XX.XX.XX" "XX.XX.XX";
-    case Op::Every:  return "XXX..XXX" "XXX..X.X" "XXX..XXX" "........" "........" "XXX..XXX" "X.X..X.X" "XXX..XXX";
-    case Op::Random: return "XXXXXXXX" "X......X" "X.XX...X" "X.XX...X" "X...XX.X" "X...XX.X" "X......X" "XXXXXXXX";
-    case Op::Output: return "...XXXX." "...X..XX" "...X...." "...X...." "...X...." ".XXX...." "XXXX...." ".XX.....";
-    default: return "................................................................";
-    }
-}
-const char* kArrow = "...XX..." "..XXXX.." ".XXXXXX." "XX.XX.XX" "...XX..." "...XX..." "...XX..." "...XX...";
+// ---- Icons: pixel art on the same 4 px grid as the font and the dither ----
+// Operators are 12x12 (48 px, centered in the 64 px cell), drawn with one
+// 2-pixel stroke weight. Symbols stay upright; TURN and FORK are drawn facing
+// N or E and rotated, FORK also mirrored for its L branch.
+constexpr int kIcon = 12;
 
-// Pixel (r, c) of an 8x8 bitmap rotated clockwise to face `dir` (N = as drawn).
-bool icon_px(const char* bm, int dir, int r, int c) {
+// Aim-mode arrow, 8x8 at x4: the TURN arrow at a smaller size.
+const char* kArrow = "...XX..." "..XXXX.." ".XXXXXX." "XXXXXXXX" "...XX..." "...XX..." "...XX..." "...XX...";
+
+const char* kIconTurn = // facing N
+    ".....XX....."
+    "....XXXX...."
+    "...XXXXXX..."
+    "..XXXXXXXX.."
+    ".XXXXXXXXXX."
+    ".....XX....."
+    ".....XX....."
+    ".....XX....."
+    ".....XX....."
+    ".....XX....."
+    ".....XX....."
+    ".....XX.....";
+const char* kIconFork = // data heading E, branch R (to the S)
+    "............"
+    "........X..."
+    "........XX.."
+    "........XXX."
+    "XXXXXXXXXXXX"
+    "XXXXXXXXXXXX"
+    "...XX...XXX."
+    "...XX...XX.."
+    "...XX...X..."
+    ".XXXXXX....."
+    "..XXXX......"
+    "...XX.......";
+const char* kIconSource =
+    "....XXXX...."
+    "..XXXXXXXX.."
+    ".XXX....XXX."
+    ".XX......XX."
+    "XX...XX...XX"
+    "XX..XXXX..XX"
+    "XX..XXXX..XX"
+    "XX...XX...XX"
+    ".XX......XX."
+    ".XXX....XXX."
+    "..XXXXXXXX.."
+    "....XXXX....";
+const char* kIconAdd =
+    "............"
+    ".....XX....."
+    ".....XX....."
+    ".....XX....."
+    ".....XX....."
+    ".XXXXXXXXXX."
+    ".XXXXXXXXXX."
+    ".....XX....."
+    ".....XX....."
+    ".....XX....."
+    ".....XX....."
+    "............";
+const char* kIconMult =
+    "............"
+    ".XX......XX."
+    ".XXX....XXX."
+    "..XXX..XXX.."
+    "...XXXXXX..."
+    "....XXXX...."
+    "....XXXX...."
+    "...XXXXXX..."
+    "..XXX..XXX.."
+    ".XXX....XXX."
+    ".XX......XX."
+    "............";
+const char* kIconMod =
+    ".XX......XX."
+    "XXXX....XXX."
+    "XXXX...XXX.."
+    ".XX...XXX..."
+    ".....XXX...."
+    "....XXX....."
+    "...XXX......"
+    "..XXX...XX.."
+    ".XXX...XXXX."
+    "XXX....XXXX."
+    "XX......XX.."
+    "............";
+const char* kIconCount =
+    "..XX....XX.."
+    "..XX....XX.."
+    "XXXXXXXXXXXX"
+    "XXXXXXXXXXXX"
+    "..XX....XX.."
+    "..XX....XX.."
+    "..XX....XX.."
+    "..XX....XX.."
+    "XXXXXXXXXXXX"
+    "XXXXXXXXXXXX"
+    "..XX....XX.."
+    "..XX....XX..";
+const char* kIconEvery = // three hits held back, the fourth goes through
+    "..........XX"
+    "..........XX"
+    "..........XX"
+    "..........XX"
+    "..........XX"
+    "..........XX"
+    "..........XX"
+    "..........XX"
+    "..........XX"
+    "..........XX"
+    ".XX.XX.XX.XX"
+    ".XX.XX.XX.XX";
+const char* kIconRandom =
+    ".XXXXXXXXXX."
+    "XXXXXXXXXXXX"
+    "XX..XXXXXXXX"
+    "XX..XXXXXXXX"
+    "XXXXXXXXXXXX"
+    "XXXXX..XXXXX"
+    "XXXXX..XXXXX"
+    "XXXXXXXXXXXX"
+    "XXXXXXXX..XX"
+    "XXXXXXXX..XX"
+    "XXXXXXXXXXXX"
+    ".XXXXXXXXXX.";
+const char* kIconOutput = // eighth note
+    "......XX...."
+    "......XXX..."
+    "......XXXX.."
+    "......XX.XX."
+    "......XX..XX"
+    "......XX...X"
+    "......XX...."
+    "......XX...."
+    "..XXXXXX...."
+    ".XXXXXXX...."
+    ".XXXXXXX...."
+    "..XXXXX.....";
+
+// Pixel (r, c) of an n x n bitmap drawn facing `from`, turned clockwise to
+// face `dir`, optionally mirrored across its facing axis first.
+bool icon_px(const char* bm, int n, int from, int dir, bool mirror, int r, int c) {
     int sr = r, sc = c;
-    switch (dir) {
-    case E: sr = 7 - c; sc = r; break;
-    case S: sr = 7 - r; sc = 7 - c; break;
-    case W: sr = c; sc = 7 - r; break;
+    switch ((dir - from + 4) & 3) {
+    case 1: sr = n - 1 - c; sc = r; break;
+    case 2: sr = n - 1 - r; sc = n - 1 - c; break;
+    case 3: sr = c; sc = n - 1 - r; break;
     default: break;
     }
-    return bm[sr * 8 + sc] == 'X';
+    if (mirror) {
+        if (from == N || from == S) sc = n - 1 - sc;
+        else sr = n - 1 - sr;
+    }
+    return bm[sr * n + sc] == 'X';
 }
 
 const int kDx[4] = {0, 1, 0, -1}, kDy[4] = {-1, 0, 1, 0};
@@ -116,7 +249,7 @@ public:
     static int width(const std::string& s, int scale) { return s.empty() ? 0 : static_cast<int>(s.size()) * 6 * scale - scale; }
     int text(int x, int y, const std::string& s, int scale) {
         for (char ch : s) {
-            const char* px = glyph(static_cast<char>(ch >= 'a' && ch <= 'z' ? ch - 32 : ch));
+            const char* px = glyph(ch);
             for (int row = 0; row < 7; ++row)
                 for (int col = 0; col < 5; ++col)
                     if (px[row * 5 + col] == '1') fill(x + col * scale, y + row * scale, scale, scale);
@@ -125,10 +258,31 @@ public:
         return x;
     }
     void text_center(int cx, int y, const std::string& s, int scale) { text(cx - width(s, scale) / 2, y, s, scale); }
-    void bitmap(int x, int y, const char* bm, int dir, int scale) {
-        for (int r = 0; r < 8; ++r)
-            for (int c = 0; c < 8; ++c)
-                if (icon_px(bm, dir, r, c)) fill(x + c * scale, y + r * scale, scale, scale);
+    // n x n bitmap at `scale` px per pixel; see icon_px for from/dir/mirror.
+    void bitmap(int x, int y, const char* bm, int n, int scale, int from = N, int dir = N, bool mirror = false) {
+        for (int r = 0; r < n; ++r)
+            for (int c = 0; c < n; ++c)
+                if (icon_px(bm, n, from, dir, mirror, r, c)) fill(x + c * scale, y + r * scale, scale, scale);
+    }
+    // Operator icon centered in the 64 px box at (x, y).
+    void operator_icon(int x, int y, Op op, int dir, int branch = 0) {
+        x += (kCell - kIcon * 4) / 2;
+        y += (kCell - kIcon * 4) / 2;
+        const char* bm = nullptr;
+        switch (op) {
+        case Op::Turn: bitmap(x, y, kIconTurn, kIcon, 4, N, dir); return;
+        case Op::Fork: bitmap(x, y, kIconFork, kIcon, 4, E, dir, branch != 0); return;
+        case Op::Source: bm = kIconSource; break;
+        case Op::Add: bm = kIconAdd; break;
+        case Op::Mult: bm = kIconMult; break;
+        case Op::Mod: bm = kIconMod; break;
+        case Op::Count: bm = kIconCount; break;
+        case Op::Every: bm = kIconEvery; break;
+        case Op::Random: bm = kIconRandom; break;
+        case Op::Output: bm = kIconOutput; break;
+        default: return;
+        }
+        bitmap(x, y, bm, kIcon, 4);
     }
     SDL_Renderer* r_;
 };
@@ -146,9 +300,9 @@ const Op kPalette[] = {Op::Source, Op::Turn, Op::Fork, Op::Add, Op::Mult,
 constexpr int kPaletteSize = 10;
 
 std::string note_name(int p) { return std::string(kRoot[p % 12]) + std::to_string(p / 12 - 1); }
-bool rotatable(Op op) { return op == Op::Fork || info(op).modulatable; }
 // A pulse value as shown in its cell: at most 3 characters.
 std::string pulse_text(int v) { return v > 999 ? "99+" : v < -99 ? "-99" : std::to_string(v); }
+int value_scale(size_t chars) { return chars == 1 ? 6 : chars == 2 ? 5 : chars == 3 ? 3 : 2; }
 
 // Copy of engine state for one frame.
 struct View {
@@ -167,15 +321,15 @@ enum class Mode { Grid, Move, Aim };
 enum class Dialog { None, OpPopup, ActionPopup, Edit, MainMenu, Controls };
 enum class PickFor { Place, ChangeType };
 
-enum MenuRow { kTempo, kGate, kRoot_, kScale, kTheme, kLoad, kReset, kPanic, kControls, kExit, kMenuRows };
-enum EditRow { kValue, kOctave, kType };
-enum ActionRow { kActMove, kActErase, kActRows };
+enum MenuRow { kTempo, kGate, kRoot_, kScale, kTheme, kInfo, kLoad, kPanic, kControls, kExit, kMenuRows };
+enum EditRow { kMove, kValue, kOctave, kType };
 
 const char* kControlLines[] = {
-    "D-PAD     MOVE CURSOR",    "Y+D-PAD   JUMP TO BEAT LINE", "A         PLACE / EDIT",
-    "B         MOVE / ERASE",   "X         ROTATE",            "L1 R1     VALUE - +",
-    "L2        UNDO",           "R2        AIM AND INJECT",    "START     PLAY / STOP",
-    "SELECT    INFO STRIP",     "MENU      THIS MENU",
+    "D-PAD     MOVE CURSOR",    "Y HOLD    VALUES + ROUTES",      "Y+D-PAD   JUMP 4 CELLS",
+    "A         PLACE / EDIT / MOVE",
+    "B         ERASE MENU",     "X         ROTATE",            "L1 R1     VALUE - +",
+    "L2        UNDO",           "R2        AIM AND INJECT",    "RIGHT     PLAY / PAUSE",
+    "CENTER    STOP",           "LEFT      MENU (INFO INSIDE)",
 };
 
 std::string world_path() {
@@ -380,11 +534,16 @@ private:
             note_until_.assign(n, 0);
             ctrl_until_.assign(n, 0);
             stamp_.assign(n, UINT64_MAX);
+            trail_dir_.assign(n, E);
         }
         if (v_.tick < prev) std::fill(stamp_.begin(), stamp_.end(), UINT64_MAX); // reset or load
         if (v_.tick <= prev) return;
         // Trail stamps: the tick each cell last held a pulse.
-        for (const Pulse& p : v_.pulses) stamp_[static_cast<size_t>(p.y * w.width + p.x)] = v_.tick;
+        for (const Pulse& p : v_.pulses) {
+            const size_t i = static_cast<size_t>(p.y * w.width + p.x);
+            stamp_[i] = v_.tick;
+            trail_dir_[i] = p.heading;
+        }
         // Accent flashes for notes and control arrivals since the last frame.
         const int64_t hold = std::max<int64_t>(150 * kMs, v_.tick_ns * 9 / 10);
         for (size_t i = 0; i < n; ++i) {
@@ -579,6 +738,14 @@ private:
 
     // One press (or a repeat of a held button).
     void press(int b, bool repeat, int steps = 1) {
+        if (!repeat && b == Select) {
+            stop_playback();
+            return;
+        }
+        if (!repeat && b == Start) {
+            play_stop();
+            return;
+        }
         switch (dialog_) {
         case Dialog::OpPopup: return op_popup_press(b, repeat);
         case Dialog::ActionPopup: return action_press(b, repeat);
@@ -593,7 +760,6 @@ private:
         if (mode_ == Mode::Aim) {
             if (dir >= 0 && !repeat) inject(dir);
             else if (!repeat && (b == B || b == R2)) mode_ = Mode::Grid;
-            else if (!repeat && b == Start) play_stop();
             return;
         }
         if (mode_ == Mode::Move) {
@@ -605,7 +771,7 @@ private:
                 cy_ = gy_;
                 mode_ = Mode::Grid;
                 toast("MOVE CANCELLED");
-            } else if (b == Start) play_stop();
+            }
             return;
         }
         if (dir >= 0) return move_cursor(dir);
@@ -616,10 +782,7 @@ private:
             else open_op_popup(PickFor::Place);
             break;
         case B:
-            if (occupied(cx_, cy_)) {
-                dialog_ = Dialog::ActionPopup;
-                action_row_ = kActMove;
-            }
+            if (occupied(cx_, cy_)) dialog_ = Dialog::ActionPopup;
             break;
         case X: rotate(); break;
         case L1:
@@ -629,14 +792,12 @@ private:
             if (!v_.playing) toast("PRESS START TO PLAY FIRST");
             else mode_ = Mode::Aim;
             break;
-        case Start: play_stop(); break;
-        case Select: strip_ = !strip_; break;
         case Menu:
             dialog_ = Dialog::MainMenu;
             confirm_ = -1;
             load_pick_ = index_;
             break;
-        default: break; // Y alone does nothing: it is the jump modifier
+        default: break; // Y is handled by drawing and cursor movement
         }
     }
 
@@ -693,32 +854,22 @@ private:
         }
     }
 
-    // ---- Action popup (B) ----
+    // ---- Erase confirmation (B, A) ----
     void action_press(int b, bool repeat) {
-        if (b == Up || b == Down) {
-            action_row_ = (action_row_ + 1) % kActRows;
-            return;
-        }
         if (repeat) return;
         if (b == B) {
             dialog_ = Dialog::None;
         } else if (b == A) {
             dialog_ = Dialog::None;
-            if (action_row_ == kActMove) {
-                gx_ = cx_;
-                gy_ = cy_;
-                mode_ = Mode::Move;
-            } else {
-                const std::string name = info(cell().op).name;
-                edit_here(Edit::Erase);
-                toast("ERASED " + name + "   L2 UNDO");
-            }
+            const std::string name = info(cell().op).name;
+            edit_here(Edit::Erase);
+            toast("ERASED " + name + "   L2 UNDO");
         }
     }
 
     // ---- Edit dialog (A on an occupied cell) ----
     std::vector<EditRow> edit_rows() const {
-        std::vector<EditRow> rows;
+        std::vector<EditRow> rows{kMove};
         if (info(cell().op).has_param) rows.push_back(kValue);
         if (cell().op == Op::Output) rows.push_back(kOctave);
         rows.push_back(kType);
@@ -752,7 +903,13 @@ private:
             else if (row == kOctave) edit_here(Edit::Octave, delta > 0 ? 1 : -1);
             return;
         case A:
-            if (!repeat && row == kType) open_op_popup(PickFor::ChangeType);
+            if (repeat) return;
+            if (row == kMove) {
+                dialog_ = Dialog::None;
+                gx_ = cx_;
+                gy_ = cy_;
+                mode_ = Mode::Move;
+            } else if (row == kType) open_op_popup(PickFor::ChangeType);
             return;
         default: return;
         }
@@ -785,6 +942,9 @@ private:
                 save_config();
             }
             return;
+        case kInfo:
+            if (a) strip_ = !strip_;
+            return;
         case kLoad:
             if (delta) {
                 load_pick_ = static_cast<size_t>(floor_mod(static_cast<int>(load_pick_) + delta, static_cast<int>(machines_.size())));
@@ -801,14 +961,6 @@ private:
                 mode_ = Mode::Grid;
                 dialog_ = Dialog::None;
                 toast_locked(machines_[index_].name + " LOADED  START PLAY");
-            }
-            return;
-        case kReset:
-            if (a && confirm(kReset)) {
-                player_.reset();
-                mode_ = Mode::Grid;
-                dialog_ = Dialog::None;
-                toast_locked("RESET TO AUTHORED STATE");
             }
             return;
         case kPanic:
@@ -846,6 +998,7 @@ private:
 
     // Plain step, or with Y held, jump to the next beat line (every 4 cells).
     void move_cursor(int dir) {
+        const int oldx = cx_, oldy = cy_;
         const int maxx = v_.world.width - 1, maxy = v_.world.height - 1;
         if (held_[Y]) {
             auto jump = [](int v, int d) { return d > 0 ? (v / kBeat + 1) * kBeat : (v % kBeat ? v - v % kBeat : v - kBeat); };
@@ -857,6 +1010,8 @@ private:
         }
         cx_ = std::min(maxx, std::max(0, cx_));
         cy_ = std::min(maxy, std::max(0, cy_));
+        if (cx_ != oldx || cy_ != oldy)
+            value_toast_ = occupied(cx_, cy_) ? now_ns() + 1200 * kMs : 0;
     }
 
     void play_stop() {
@@ -864,9 +1019,19 @@ private:
         if (player_.playing()) {
             player_.pause();
             if (mode_ == Mode::Aim) mode_ = Mode::Grid;
+            toast_locked("Pause");
         } else {
             player_.play(now_ns());
+            toast_locked("Play");
         }
+    }
+
+    void stop_playback() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        player_.reset();
+        mode_ = Mode::Grid;
+        dialog_ = Dialog::None;
+        toast_locked("Stop");
     }
 
     // Paused edits apply now; re-read so the next press sees them.
@@ -908,10 +1073,6 @@ private:
 
     void rotate() {
         if (!occupied(cx_, cy_)) return;
-        if (!rotatable(cell().op)) {
-            toast(std::string(info(cell().op).name) + " DOES NOT ROTATE");
-            return;
-        }
         edit_here(Edit::Rotate);
     }
 
@@ -1001,10 +1162,16 @@ private:
         const World& w = v_.world;
         // No grid lines: a tiny muted dot centres each empty cell, and a small
         // cross marks every 4th cell both ways (beat points, ADR §1).
+        const std::vector<Route> routes = visible_routes();
+        std::vector<bool> routed(w.cells.size(), false);
+        for (const Route& r : routes)
+            for (int i = 0; i < r.cells; ++i)
+                routed[static_cast<size_t>((r.y + kDy[r.dir] * i) * w.width + r.x + kDx[r.dir] * i)] = true;
         c.color(t.f_low);
         for (int y = 0; y < w.height; ++y)
             for (int x = 0; x < w.width; ++x) {
-                if (w.at(x, y).op != Op::Empty || recent(static_cast<size_t>(y * w.width + x))) continue;
+                const size_t i = static_cast<size_t>(y * w.width + x);
+                if (w.at(x, y).op != Op::Empty || recent(i) || routed[i]) continue;
                 const int mx = x * kCell + kCell / 2, my = y * kCell + kCell / 2;
                 if (x % kBeat == 0 && y % kBeat == 0) {
                     c.fill(mx - 7, my - 1, 14, 3);
@@ -1013,6 +1180,7 @@ private:
                     c.fill(mx - 2, my - 2, 4, 4);
                 }
             }
+        draw_routes(c, routes);
         draw_pulses(c);
         for (int y = 0; y < w.height; ++y)
             for (int x = 0; x < w.width; ++x) draw_cell(c, x, y, now);
@@ -1040,42 +1208,44 @@ private:
 
     bool empty_cell(int x, int y) const { return v_.world.in(x, y) && v_.world.at(x, y).op == Op::Empty; }
 
-    // Cells a pulse held this tick or up to 3 ticks ago (pulse or trail).
-    bool recent(size_t i) const { return i < stamp_.size() && stamp_[i] != UINT64_MAX && v_.tick - stamp_[i] <= 3; }
+    // Cells a pulse held this tick or the previous tick (pulse or trail).
+    bool recent(size_t i) const { return i < stamp_.size() && stamp_[i] != UINT64_MAX && v_.tick - stamp_[i] <= 1; }
 
-    // Pulses fill their whole cell in the muted pulse grey (f_med) with their
-    // value, and step once per tick: no fades. The cells they held 1, 2 and 3
-    // ticks ago get the same grey as an ordered dither at 50%, 25% and 12%, on
-    // 4 px blocks aligned to the screen (the font's pixel size), so adjacent
-    // cells join into one texture with no gaps. Nothing is drawn over
-    // operators (ADR §6).
+    // A pulse fills its cell. One dithered cell fades away behind it.
     void draw_pulses(Canvas& c) {
         const Palette& t = th();
         const World& w = v_.world;
         const size_t n = w.cells.size();
         if (stamp_.size() != n) return;
         static const uint8_t bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
-        constexpr int kBlock = 4, kBlocks = kCell / kBlock;
-        std::vector<SDL_Rect> blocks;
         c.color(t.f_med);
         for (size_t i = 0; i < n; ++i) {
             if (stamp_[i] == UINT64_MAX || w.cells[i].op != Op::Empty) continue;
             const uint64_t age = v_.tick - stamp_[i];
-            const int level = age == 0 ? 16 : age == 1 ? 8 : age == 2 ? 4 : age == 3 ? 2 : 0;
-            if (!level) continue;
-            const int bx = static_cast<int>(i % static_cast<size_t>(w.width)) * kBlocks;
-            const int by = static_cast<int>(i / static_cast<size_t>(w.width)) * kBlocks;
-            blocks.clear();
-            for (int yy = by; yy < by + kBlocks; ++yy)
-                for (int xx = bx; xx < bx + kBlocks; ++xx)
-                    if (bayer[(yy % 4) * 4 + xx % 4] < level) blocks.push_back({xx * kBlock, yy * kBlock, kBlock, kBlock});
-            SDL_RenderFillRects(c.r_, blocks.data(), static_cast<int>(blocks.size()));
+            if (age > 1) continue;
+            const int x = static_cast<int>(i % static_cast<size_t>(w.width)) * kCell;
+            const int y = static_cast<int>(i / static_cast<size_t>(w.width)) * kCell;
+            if (age == 0) {
+                c.fill(x, y, kCell, kCell);
+                continue;
+            }
+            const bool horizontal = trail_dir_[i] == E || trail_dir_[i] == W;
+            const int dir = trail_dir_[i];
+            for (int yy = y; yy < y + kCell; yy += 4)
+                for (int xx = x; xx < x + kCell; xx += 4) {
+                    const int px = (xx - x) / 4, py = (yy - y) / 4;
+                    const int along = dir == E ? px : dir == W ? 15 - px : dir == S ? py : 15 - py;
+                    const int across = std::abs((horizontal ? py : px) * 4 + 2 - kCell / 2);
+                    const int level = (3 + along * 6 / 15) * std::max(0, 18 - across) / 18;
+                    if (bayer[((yy / 4) % 4) * 4 + (xx / 4) % 4] >= level) continue;
+                    c.fill(xx, yy, 4, 4);
+                }
         }
         c.color(t.f_inv);
         for (const Pulse& p : v_.pulses) {
             if (!empty_cell(p.x, p.y)) continue;
             const std::string label = pulse_text(p.value);
-            const int scale = label.size() <= 2 ? kBody : kSmall;
+            const int scale = value_scale(label.size());
             c.text_center(p.x * kCell + kCell / 2, p.y * kCell + kCell / 2 - 7 * scale / 2, label, scale);
         }
     }
@@ -1086,7 +1256,7 @@ private:
         case Op::Turn: return "";
         case Op::Fork: return cl.param ? "L" : "R";
         case Op::Output: return std::to_string(cl.param);
-        case Op::Count: return std::to_string(r.counter % 1000);
+        case Op::Count: return std::to_string(r.counter);
         default: return std::to_string(r.param);
         }
     }
@@ -1099,41 +1269,116 @@ private:
         if (cl.op == Op::Empty) return;
         const Runtime& r = v_.rt[i];
         const int px = x * kCell, py = y * kCell;
+        const bool values = held_[Y];
         // Operators never invert; a note or a consumed control turns them accent.
         const bool note = now < note_until_[i], control = now < ctrl_until_[i];
         const Rgb fg = note ? t.b_inv : t.f_high;
-        const Rgb ctl = t.b_inv;
-        if (info(cl.op).modulatable) {
-            // Mounting: solid bar. Control port: hollow box, accent-filled when consumed.
-            c.color(fg);
-            edge(c, px, py, cl.mount, true);
-            c.color(control ? ctl : fg);
-            edge(c, px, py, left_of(cl.mount), control);
-        }
-        const std::string label = note ? note_name(r.note) : cell_label(cl, r);
-        c.color(control ? ctl : fg);
-        if (label.empty()) {
-            // TURN draws its live heading as the icon itself, centered and larger.
-            if (cl.op == Op::Turn) c.bitmap(px + 12, py + 12, kArrow, r.param & 3, 5);
-            else c.bitmap(px + 16, py + 16, icon(cl.op), N, 4);
+        c.color(control ? t.b_inv : fg);
+        if (cl.op == Op::Turn) {
+            c.operator_icon(px, py, cl.op, r.param & 3);
+        } else if (values) {
+            const std::string label = cell_label(cl, r);
+            const int scale = value_scale(label.size());
+            c.text_center(px + kCell / 2, py + (kCell - 7 * scale) / 2, label, scale);
         } else {
-            c.bitmap(px + 8, py + 7, icon(cl.op), N, 4);
-            c.color(fg);
-            c.text(px + 57 - Canvas::width(label, kSmall), py + 38, label, kSmall);
+            c.operator_icon(px, py, cl.op, cl.mount, cl.param);
         }
     }
 
-    // Edge marker 24 px long, 6 px deep, centered on the side.
-    static void edge(Canvas& c, int px, int py, int side, bool solid) {
-        int x = px + 20, y = py + 1, w = 24, h = 6;
-        switch (side) {
-        case S: y = py + kCell - 7; break;
-        case E: x = px + kCell - 7; y = py + 20; w = 6; h = 24; break;
-        case W: x = px + 1; y = py + 20; w = 6; h = 24; break;
-        default: break;
+    // ---- Routes: where an operator's output goes (ADR §5) ----
+    // A route crosses empty cells to the first operator or the grid edge. Its
+    // marks never enter an icon: dots run through empty cells only, and the
+    // plug sits in the target's 8 px margin, on the side the pulse arrives.
+    enum class Landing { Edge, Data, Value, Lost };
+    struct Route {
+        int x, y, dir; // first empty cell after the operator, heading
+        int cells;     // empty cells crossed
+        Landing end;
+    };
+
+    void routes_from(int x, int y, std::vector<Route>& out) const {
+        const World& w = v_.world;
+        const Cell& cl = w.at(x, y);
+        const int m = cl.mount;
+        int dirs[2] = {m, -1};
+        if (cl.op == Op::Turn) dirs[0] = v_.rt[static_cast<size_t>(y * w.width + x)].param & 3;
+        if (cl.op == Op::Fork) dirs[1] = cl.param == 0 ? right_of(m) : left_of(m);
+        for (int d : dirs) {
+            if (d < 0) continue;
+            Route r{x + kDx[d], y + kDy[d], d, 0, Landing::Edge};
+            int tx = r.x, ty = r.y;
+            while (w.in(tx, ty) && w.at(tx, ty).op == Op::Empty) {
+                ++r.cells;
+                tx += kDx[d];
+                ty += kDy[d];
+            }
+            if (w.in(tx, ty)) r.end = landing(w.at(tx, ty), d);
+            out.push_back(r);
         }
-        if (solid) c.fill(x, y, w, h);
-        else c.frame(x, y, w, h, 2);
+    }
+
+    // Mirrors Sim::step: data only from behind the mounting, values on the two
+    // perpendicular sides of modulatable operators; SOURCE discards data.
+    static Landing landing(const Cell& target, int heading) {
+        if (heading == target.mount) return target.op == Op::Source ? Landing::Lost : Landing::Data;
+        if (heading != opposite(target.mount) && info(target.op).modulatable) return Landing::Value;
+        return Landing::Lost;
+    }
+
+    // Routes shown now: the cursor's operator, or every operator while Y is held.
+    std::vector<Route> visible_routes() const {
+        std::vector<Route> out;
+        if (mode_ != Mode::Grid || (dialog_ != Dialog::None && dialog_ != Dialog::Edit)) return out;
+        const World& w = v_.world;
+        if (held_[Y]) {
+            for (int y = 0; y < w.height; ++y)
+                for (int x = 0; x < w.width; ++x)
+                    if (w.at(x, y).op != Op::Empty) routes_from(x, y, out);
+        } else if (w.in(cx_, cy_) && w.at(cx_, cy_).op != Op::Empty) {
+            routes_from(cx_, cy_, out);
+        }
+        return out;
+    }
+
+    // Rect in cell (x, y) given along the heading `dir` (from the edge the
+    // route enters) and across it (from its left side), in px.
+    static void route_rect(Canvas& c, int x, int y, int dir, int along, int len, int across, int width) {
+        const int px = x * kCell, py = y * kCell;
+        switch (dir) {
+        case N: c.fill(px + across, py + kCell - along - len, width, len); break;
+        case E: c.fill(px + along, py + across, len, width); break;
+        case S: c.fill(px + kCell - across - width, py + along, width, len); break;
+        case W: c.fill(px + kCell - along - len, py + kCell - across - width, len, width); break;
+        }
+    }
+
+    void draw_routes(Canvas& c, const std::vector<Route>& routes) {
+        const Palette& t = th();
+        for (const Route& r : routes) {
+            // Routes that feed nothing are dimmer than real connections.
+            const bool feeds = r.end == Landing::Data || r.end == Landing::Value;
+            c.color(feeds ? t.f_med : t.f_low);
+            for (int i = 0; i < r.cells; ++i) {
+                const int x = r.x + kDx[r.dir] * i, y = r.y + kDy[r.dir] * i;
+                const bool last = i == r.cells - 1 && r.end != Landing::Edge;
+                // 4 px dots on the grid dots' centre line, one through each cell centre.
+                for (int along = 6; along < kCell; along += 8) {
+                    if (last && along > 46) break; // room for the plug
+                    route_rect(c, x, y, r.dir, along, 4, 30, 4);
+                }
+            }
+            if (!feeds) continue;
+            // The plug straddles the target's edge, 4 px clear of both icons:
+            // solid for data, split for a value input.
+            const int tx = r.x + kDx[r.dir] * r.cells, ty = r.y + kDy[r.dir] * r.cells;
+            c.color(t.f_high);
+            if (r.end == Landing::Data) {
+                route_rect(c, tx, ty, r.dir, -4, 8, 20, 24);
+            } else {
+                route_rect(c, tx, ty, r.dir, -4, 8, 16, 8);
+                route_rect(c, tx, ty, r.dir, -4, 8, 40, 8);
+            }
+        }
     }
 
     void draw_cursor(Canvas& c, int64_t now) {
@@ -1145,10 +1390,13 @@ private:
             c.frame(gx_ * kCell + 4, gy_ * kCell + 4, kCell - 8, kCell - 8, 3);
             if (!occupied(cx_, cy_)) {
                 c.color(t.f_low);
-                c.bitmap(px + 16, py + 16, icon(v_.world.at(gx_, gy_).op), N, 4);
+                const Cell& picked = v_.world.at(gx_, gy_);
+                const int dir = picked.op == Op::Turn
+                    ? v_.rt[static_cast<size_t>(gy_ * v_.world.width + gx_)].param & 3 : picked.mount;
+                c.operator_icon(px, py, picked.op, dir, picked.param);
             }
         }
-        c.color(t.f_high);
+        c.color(t.b_inv);
         c.frame(px - 2, py - 2, kCell + 4, kCell + 4, 4);
         c.color(t.background);
         c.frame(px + 2, py + 2, kCell - 4, kCell - 4, 2);
@@ -1159,12 +1407,12 @@ private:
                 c.color(t.background);
                 c.fill(ax - 2, ay - 2, 36, 36);
                 c.color(flash && d == flash_dir_ ? t.f_high : t.b_inv);
-                c.bitmap(ax, ay, kArrow, d, 4);
+                c.bitmap(ax, ay, kArrow, 8, 4, N, d);
             }
         }
     }
 
-    // Strips and toasts flip to the top when the cursor is near the bottom.
+    // The info strip flips to the top when the cursor is near the bottom.
     bool overlays_top() const { return cy_ >= 8; }
 
     void draw_strip(Canvas& c) {
@@ -1199,14 +1447,15 @@ private:
         case Op::Empty: break;
         case Op::Turn: std::snprintf(b, sizeof(b), " %c NOW %c", kDirName[cl.param & 3], kDirName[r.param & 3]); s += b; break;
         case Op::Fork: s += cl.param ? " LEFT" : " RIGHT"; break;
-        case Op::Count: s += " " + std::to_string(r.counter); break;
+        case Op::Count: s += " " + std::to_string(r.counter) + " OF " + std::to_string(r.param); break;
         case Op::Output: std::snprintf(b, sizeof(b), " CH%d OCT%d", cl.param, cl.octave); s += b; break;
         default:
             s += " " + std::to_string(cl.param);
             if (r.param != cl.param) s += " NOW " + std::to_string(r.param);
         }
         if (cl.op == Op::Every) s += " HIT " + std::to_string(r.hits);
-        if (in.modulatable) s += std::string(" CTL ") + kDirName[left_of(cl.mount)];
+        if (cl.op != Op::Empty && cl.op != Op::Source) s += std::string(" FROM ") + kDirName[opposite(cl.mount)];
+        if (in.modulatable) s += " SIDE VALUE";
         if (r.has_input) {
             s += " IN " + std::to_string(r.last_input);
             if (cl.op == Op::Output) s += " " + note_name(pitch(r.last_input, v_.world.root, v_.world.scale, cl.octave));
@@ -1217,10 +1466,13 @@ private:
     std::string value_text() const {
         const Cell& cl = cell();
         const Runtime& r = rt();
+        std::string name = info(cl.op).name;
+        for (size_t i = 1; i < name.size(); ++i)
+            if (name[i] >= 'A' && name[i] <= 'Z') name[i] += 'a' - 'A';
         switch (cl.op) {
-        case Op::Turn: return std::string("HEADING ") + kDirName[r.param & 3];
-        case Op::Output: return "CHANNEL " + std::to_string(cl.param);
-        default: return std::string(info(cl.op).name) + " " + std::to_string(r.param);
+        case Op::Turn: return name + " " + kDirName[r.param & 3];
+        case Op::Output: return name + " " + std::to_string(cl.param);
+        default: return name + " " + std::to_string(r.param);
         }
     }
 
@@ -1235,6 +1487,7 @@ private:
             scale = kTitle;
         } else if (now < toast_until_) {
             msg = toast_;
+            if (msg == "Play" || msg == "Pause" || msg == "Stop") scale = kTitle;
         } else if (mode_ == Mode::Move) {
             msg = "MOVE  A DROP  B CANCEL";
         } else if (mode_ == Mode::Aim) {
@@ -1248,8 +1501,8 @@ private:
         msg = msg.substr(0, scale == kTitle ? 26 : 40);
         const int tw = Canvas::width(msg, scale), h = 7 * scale + 32, w = tw + 48;
         const int x = (kW - w) / 2;
-        const int strip = strip_ ? 96 : 0;
-        const int y = overlays_top() ? strip + 20 : kH - strip - h - 20;
+        const int strip = strip_ && !overlays_top() ? 96 : 0;
+        const int y = kH - strip - h - 20;
         c.color(alert ? t.b_inv : t.b_high);
         c.fill(x, y, w, h);
         c.color(t.f_inv);
@@ -1296,16 +1549,15 @@ private:
             if (sel) c.rounded(tx + 2, ty + 2, tile - 4, tile - 4);
             else c.frame(tx + 2, ty + 2, tile - 4, tile - 4, 2);
             c.color(sel ? t.f_inv : t.f_high);
-            c.bitmap(tx + 12, ty + 12, icon(kPalette[i]), N, 6);
+            c.operator_icon(tx + 4, ty + 4, kPalette[i], E);
         }
         c.color(t.f_high);
         c.text_center(box_x_ + box_w_ / 2, box_y_ + 2 * tile + 22, info(kPalette[pick_]).name, kBody);
     }
 
     void draw_action_popup(Canvas& c) {
-        popup_box(c, 280, kActRows * kRow + 16);
-        row(c, box_y_ + 8, action_row_ == kActMove, "MOVE", "", false);
-        row(c, box_y_ + 8 + kRow, action_row_ == kActErase, "ERASE", "", false);
+        popup_box(c, 280, kRow + 16);
+        row(c, box_y_ + 8, true, "ERASE", "", false);
     }
 
     void draw_edit(Canvas& c) {
@@ -1316,16 +1568,19 @@ private:
         popup_box(c, 480, 64 + n * kRow + 8);
         const Palette& t = th();
         std::string head = info(cl.op).name;
-        if (info(cl.op).modulatable) head += std::string("  CTRL ") + kDirName[left_of(cl.mount)];
+        if (cl.op != Op::Source) head += std::string("  IN ") + kDirName[opposite(cl.mount)];
         c.color(t.f_med);
         c.text(box_x_ + 24, box_y_ + 20, head, kBody);
         int y = box_y_ + 64;
         for (int i = 0; i < n; ++i) {
             const bool sel = i == edit_row_;
             switch (rows[static_cast<size_t>(i)]) {
+            case kMove: row(c, y, sel, "MOVE", "", false); break;
             case kValue: {
-                const std::string v = cl.op == Op::Turn ? std::string(1, kDirName[r.param & 3]) : std::to_string(r.param);
-                row(c, y, sel, cl.op == Op::Turn ? "HEADING" : cl.op == Op::Output ? "CHANNEL" : "VALUE", v, true);
+                const std::string v = cl.op == Op::Turn ? std::string(1, kDirName[r.param & 3])
+                                        : cl.op == Op::Fork ? (r.param ? "LEFT" : "RIGHT") : std::to_string(r.param);
+                row(c, y, sel, cl.op == Op::Turn ? "HEADING" : cl.op == Op::Output ? "CHANNEL"
+                                    : cl.op == Op::Fork ? "BRANCH" : cl.op == Op::Count ? "LIMIT" : "VALUE", v, true);
                 break;
             }
             case kOctave: row(c, y, sel, "OCTAVE", std::to_string(cl.octave), true); break;
@@ -1365,10 +1620,10 @@ private:
                 c.fill(box_x_ + 220, y + 16, 32, 32);
                 break;
             }
+            case kInfo: row(c, y, sel, "INFO STRIP", strip_ ? "ON" : "OFF", false); break;
             case kLoad:
                 row(c, y, sel, "LOAD", confirm_ == kLoad ? "A AGAIN" : machines_[load_pick_].name, confirm_ != kLoad);
                 break;
-            case kReset: row(c, y, sel, "RESET WORLD", conf(kReset), false); break;
             case kPanic: row(c, y, sel, "PANIC", "", false); break;
             case kControls: row(c, y, sel, "CONTROLS", "", false); break;
             case kExit: row(c, y, sel, "EXIT", conf(kExit), false); break;
@@ -1411,13 +1666,14 @@ private:
     std::string saved_json_, pending_json_;
     int64_t pending_since_ = 0, next_save_check_ = 0;
     std::vector<uint64_t> stamp_;
+    std::vector<uint8_t> trail_dir_;
 
     Mode mode_ = Mode::Grid;
     Dialog dialog_ = Dialog::None;
     PickFor pick_for_ = PickFor::Place;
     int theme_ = 0;
     int cx_ = 0, cy_ = 0, gx_ = 0, gy_ = 0, current_ = 0, pick_ = 0;
-    int edit_row_ = 0, menu_row_ = 0, action_row_ = 0, confirm_ = -1;
+    int edit_row_ = 0, menu_row_ = 0, confirm_ = -1;
     int box_x_ = 0, box_y_ = 0, box_w_ = 0, flash_dir_ = 0;
     bool quit_ = false, strip_ = false, group_ = false;
     bool held_[kBtnCount] = {};

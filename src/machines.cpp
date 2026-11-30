@@ -3,13 +3,13 @@
 namespace spore {
 namespace {
 
-// Rectangular feedback loop: corners clockwise from top-left. Corner mountings
-// keep every arrival off the control port.
+// Rectangular feedback loop: each TURN receives from behind its mounting and
+// redirects the pulse around the next corner.
 void loop(World& w, int x0, int y0, int x1, int y1) {
-    w.set(x0, y0, Op::Turn, E, E); // arrives travelling N (S side)
-    w.set(x1, y0, Op::Turn, E, S); // arrives travelling E (W side)
-    w.set(x1, y1, Op::Turn, S, W); // arrives travelling S (N side); control is E
-    w.set(x0, y1, Op::Turn, E, N); // arrives travelling W (E side)
+    w.set(x0, y0, Op::Turn, N, E);
+    w.set(x1, y0, Op::Turn, E, S);
+    w.set(x1, y1, Op::Turn, S, W);
+    w.set(x0, y1, Op::Turn, W, N);
 }
 
 Machine pulse() {
@@ -32,19 +32,20 @@ Machine melody() {
 
 Machine selfmod() {
     Machine m{"selfmod",
-              "Forked branch -> EVERY 4 -> RANDOM 4 -> TURN control port; TURN picks E/S (notes) or N/W (silent).",
+              "A branch drives TURN's side value inputs; a second SOURCE supplies its data. TURN chooses a note route.",
               World{}};
     World& w = m.world;
     w.set(1, 6, Op::Source, E, 2);
     w.set(3, 6, Op::Fork, E, 1);   // branch L: north
-    w.set(3, 5, Op::Every, E, 4);  // arrivals on S side: data
-    w.set(3, 4, Op::Random, E, 4);
-    w.set(3, 3, Op::Turn, E, E);
-    w.set(6, 3, Op::Fork, E, 0);   // branch R: south, down to the control port
-    w.set(6, 6, Op::Turn, E, E);   // mounted E: control port N
+    w.set(3, 5, Op::Every, N, 4);
+    w.set(3, 4, Op::Random, N, 4);
+    w.set(3, 3, Op::Turn, N, E);
+    w.set(6, 3, Op::Fork, E, 0);   // branch R: south, into TURN's side input
+    w.set(4, 6, Op::Source, E, 2); // independent data stream
+    w.set(6, 6, Op::Turn, E, E);
     w.set(8, 6, Op::Output, E, 1); // E route
-    w.set(6, 8, Op::Add, S, 2);    // S route; mounted S so the N arrival is data
-    w.set(6, 9, Op::Output, E, 1);
+    w.set(6, 8, Op::Add, S, 2);
+    w.set(6, 9, Op::Output, S, 1);
     m.cx = 6, m.cy = 6;
     return m;
 }

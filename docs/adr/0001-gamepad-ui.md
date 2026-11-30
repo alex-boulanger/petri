@@ -1,6 +1,6 @@
 # ADR 0001: Gamepad UI — full-screen grid, popups, single buttons, light theme
 
-- **Status:** Revision 2 **accepted** (2026-11-29). It changes the button mapping (§3) and how pulses and activity are drawn (§6). Owner validation on the Brick is pending.
+- **Status:** Revision 2 accepted (2026-11-29). Its button mapping, port markers, and rotation details were superseded on 2026-11-30 by the current [PRD](../SPORE-PRD.md) and [glossary](../../GLOSSARY.md). Owner validation on the Brick is pending.
 - **Date:** 2026-11-29 (rev 1 and rev 2)
 - **Supersedes:** PRD §5 input table, chord rules and presentation paragraphs
 - **Scope:** on-device screen only. The tick contract (PRD §3, §4) is unchanged; §8 lists two small engine additions.
@@ -85,7 +85,7 @@ Removed since rev 1: B as one-press erase, Y as the picker, the Rotate/Move/Dele
 | **Operator popup** | A on an empty cell | 5×2 grid of 64 px icon tiles plus the selected name (×4); beside the cursor | The 10 operators |
 | **Action popup** | B on an occupied cell | 2 rows of 64 px; beside the cursor | MOVE, ERASE |
 | **Edit dialog** | A on an occupied cell | Beside the cursor, or centred if it doesn't fit | Type and ports; value; octave (OUTPUT); change type, which opens the operator popup |
-| **Main menu** | MENU | Centred | Tempo, gate, root, scale, theme (PAPER / SUN / NIGHT), load, reset, panic, controls, exit |
+| **Main menu** | MENU | Centred | Tempo, gate, root, scale, theme (PAPER / SUN / NIGHT / VOLT), load, reset, panic, controls, exit |
 | **Info strip** | SELECT | Two lines, 96 px, at the bottom or top | Play state, BPM, key, gate, MIDI status, drops; then the cursor cell's authored and live values |
 | **Toast** | automatic | One line | Confirmation of the last action, for 1.5 s |
 
@@ -104,15 +104,15 @@ There's one bitmap font, 5×7, drawn at integer scales with nearest-neighbor. Ph
 | Body | ×4 | 28 px | ~1.8 mm | Rows, toasts, info strip. **Minimum for any sentence.** |
 | Cell | ×3 | 21 px | ~1.3 mm | Numbers inside cells, and 3-character pulse values |
 
-Operator glyphs are 8×8 icons drawn at ×4 (32 px), or ×8 in popups.
+Operator glyphs are 12×12 icons drawn at ×4 (48 px, centered in the 64 px cell and popup tile), on the same 4 px grid as the font and dither, with a 2-pixel (8 px) stroke. Symbols stay upright; TURN points to its heading, FORK turns with its mounting and mirrors for its branch.
 
 ### 6. Pulses and activity (rev 2, revised after device runs)
 
 The aim is to show **what is flowing**, with as little on screen as possible and no strobe.
 
-1. **A pulse fills its whole cell, with no gap,** in the muted pulse grey (`f_med`), and shows its **value** in `f_inv`: ×4 for up to 2 characters, ×3 for 3. Values from −99 to 999 show exactly; larger ones show `99+` or `-99`. The grey keeps pulses visibly quieter than operators (`f_high`).
+1. **A pulse fills its whole cell, with no gap,** in the theme's signal hue (`f_med`), and shows its **value** in `f_inv`: ×4 for up to 2 characters, ×3 for 3. Values from −99 to 999 show exactly; larger ones show `99+` or `-99`. The hue sets pulses apart from the neutral operators (`f_high`) without competing with the accent.
 2. **No glide and no fades.** Pulses step one cell per tick, exactly as the engine moves them.
-3. **Dithered trail, the only transition.** Cells a pulse held 1, 2 and 3 ticks ago get the same grey as an ordered (Bayer) dither at 50%, 25% and 12%. The dither uses **4 px blocks aligned to the screen**, the same size as one pixel of the ×4 font and icons. Neighbouring cells therefore join into one continuous texture, and a pulse reads as a solid shape dissolving backwards. Against strobing, the muted grey halves the brightness jump, and a vacated cell drops to 50% instead of to empty.
+3. **Dithered trail, the only transition.** Cells a pulse held 1, 2 and 3 ticks ago get the same signal hue as an ordered (Bayer) dither at 50%, 25% and 12%. The dither uses **4 px blocks aligned to the screen**, the same size as one pixel of the ×4 font and icons. Neighbouring cells therefore join into one continuous texture, and a pulse reads as a solid shape dissolving backwards. Against strobing, the dither halves the brightness jump, and a vacated cell drops to 50% instead of to empty.
 4. **Clean background under activity.** Cell dots aren't drawn under a pulse or its trail. Operator cells get no trail.
 5. **Operators are never covered or inverted.** A pulse inside an operator cell isn't drawn, and neither is a trail on one. Operators keep their icon.
 6. **Note flash.** When an OUTPUT sends a note, its icon and **note name** (e.g. `D4`) turn accent (`b_inv`) for 250 ms, with no fill.
@@ -133,7 +133,7 @@ This follows the same principle as ORCA's theming. A palette is **9 named slots*
 |---|---|
 | `background` | Screen background |
 | `f_high` | Strong foreground: operator icons, text, cursor |
-| `f_med` | Medium foreground: **pulse grey** (pulses and their dithered trail), secondary text in dialogs |
+| `f_med` | **Signal hue**: pulses, their dithered trail and routes; secondary text in dialogs |
 | `f_low` | Low foreground: cell dots, beat crosses, move ghost |
 | `f_inv` | Foreground on `b_high`, `f_med` (pulse value) and `b_inv` surfaces |
 | `b_high` | Strong surface: selected rows and tiles, toasts |
@@ -167,25 +167,24 @@ Contrast rules, checked for every palette:
 | `b_inv` on `background` and `b_low` | 3:1 (frames and fills) |
 | `f_low` on `background` | ≥ 1.8:1 (visible structure, not text) |
 
-Three curated palettes ship. You pick one under **THEME** in the main menu, and the choice is saved in `spore.cfg`. There are no user theme files.
+Four curated palettes ship, two light and two dark, after ORCA's approach: a strong neutral base for operators and text, plus two vivid hues. `f_med` is the **signal hue** (pulses, trails and routes), and `b_inv` is a contrasting **accent** for sound and attention, so a moving pulse and a sounding note never look alike. You pick one under **THEME** in the main menu, and the choice is saved in `spore.cfg`. There are no user theme files.
 
-| Slot | **PAPER** (default) | **SUN** (daylight) | **NIGHT** (dark) |
-|---|---|---|---|
-| `background` | `#F4F1EA` | `#FFFFFF` | `#1C1F24` |
-| `f_high` | `#1B1B1B` | `#000000` | `#F2F2EE` |
-| `f_med` | `#5A544B` | `#5E5E5E` | `#A8ADB5` |
-| `f_low` | `#B5AD9E` | `#A6A6A6` | `#545B66` |
-| `f_inv` | `#F4F1EA` | `#FFFFFF` | `#1C1F24` |
-| `b_high` | `#1B1B1B` | `#000000` | `#F2F2EE` |
-| `b_med` | `#D9D3C7` | `#DCDCDC` | `#353A42` |
-| `b_low` | `#FFFFFF` | `#F3F3F3` | `#2A2E35` |
-| `b_inv` | `#1F5FBF` blue | `#A3147A` magenta | `#FF9A4D` orange |
+| Slot | **PAPER** (light, default) | **SUN** (light, daylight) | **NIGHT** (dark) | **VOLT** (dark) |
+|---|---|---|---|---|
+| `background` | `#F2EDE1` | `#FFFFFF` | `#0F1115` | `#15122A` |
+| `f_high` | `#141414` | `#000000` | `#F2F2EC` | `#EEEAFF` |
+| `f_med` | `#C02F17` vermilion | `#007F5A` emerald | `#3FE0B5` mint | `#FF5CA8` pink |
+| `f_low` | `#B3A992` | `#A9A9A9` | `#40464F` | `#48416E` |
+| `f_inv` | `#F2EDE1` | `#FFFFFF` | `#0F1115` | `#15122A` |
+| `b_high` | `#141414` | `#000000` | `#F2F2EC` | `#EEEAFF` |
+| `b_med` | `#DCD5C6` | `#E2E2E2` | `#2A2E36` | `#2E2950` |
+| `b_low` | `#FBF8F1` | `#F4F4F4` | `#1A1D23` | `#1F1B3A` |
+| `b_inv` | `#1C4FD6` cobalt | `#D10F78` magenta | `#FF8B3D` orange | `#D4FF3B` lime |
 
-Measured: `f_high`/`background` is 15.3, 21.0 and 14.7; `f_inv`/`b_inv` is 5.4, 7.1 and 7.9; `f_inv`/`f_med` (pulse value) is 6.6, 6.5 and 7.3; `f_low`/`background` is 2.0, 2.4 and 2.4. SUN's `f_med` was lightened from `#404040` so pulses stay clearly distinct from its black operators.
+Measured (PAPER, SUN, NIGHT, VOLT): `f_high`/`background` is 15.8, 21.0, 16.8 and 15.5; `f_med`/`background` is 4.9, 5.0, 11.3 and 6.4; `f_inv`/`f_med` (pulse value) is 4.9, 5.0, 11.3 and 6.4; `f_inv`/`b_inv` is 5.7, 5.2, 8.1 and 15.8; `f_low`/`background` is 2.0, 2.4, 2.0 and 2.0.
 
 Shape still carries meaning; colour only reinforces it:
-- Mounting is a solid bar.
-- The control port is a hollow box.
+- Output is a dotted route, shown for the cursor's operator (every operator while Y is held). It ends in a plug in the gap before the target: solid for data, split for a value input. A route that feeds nothing is dimmer and has no plug. Route marks stay in empty cells and icon margins, never on an icon.
 - TURN's icon is its live heading.
 - A pulse's direction shows from its trail.
 
@@ -225,7 +224,7 @@ Shape still carries meaning; colour only reinforces it:
 - One small engine addition, both outside the deterministic trace hash, so `7e0e9b2ddd4839bc` stays:
   1. `Runtime` records the last tick an operator handled a pulse, and the last note an OUTPUT sent, for §6.4–6.5.
 - PRD §5 and the README button tables get updated once rev 2 is accepted.
-- Every change is reviewed from desktop screenshots (`SPORE_KEYS`, `SPORE_SCREENSHOT`, `SPORE_THEME`) in all three palettes before it ships.
+- Every change is reviewed from desktop screenshots (`SPORE_KEYS`, `SPORE_SCREENSHOT`, `SPORE_THEME`) in all four palettes before it ships.
 
 ## Validation
 
@@ -240,7 +239,7 @@ Accepted when the owner, holding the Brick at normal distance in ordinary room l
 
 1. Aim mode stays armed until B or R2; stopping playback ends it.
 2. Undo is one level (L2).
-3. Three curated 9-slot palettes ship (PAPER, SUN, NIGHT). No separate accent setting and no user theme files: the owner prefers well-made fixed palettes.
+3. Four curated 9-slot palettes ship (PAPER, SUN, NIGHT, VOLT). No separate accent setting and no user theme files: the owner prefers well-made fixed palettes.
 
 ## Rev 2 decisions
 
@@ -265,4 +264,4 @@ The owner's mid-term goal is a larger grid. This ADR keeps 64 px cells as the le
 ## Implementation notes
 
 - An unmapped gamepad button shows a toast with its raw number and is logged to `debug.log`.
-- `SPORE_KEYS="B,DOWN"` presses buttons at startup, `SPORE_SCREENSHOT=out.bmp` saves a frame, and `SPORE_THEME=night` (or `paper`, `sun`) forces a palette.
+- `SPORE_KEYS="B,DOWN"` presses buttons at startup, `SPORE_SCREENSHOT=out.bmp` saves a frame, and `SPORE_THEME=night` (or `paper`, `sun`, `volt`) forces a palette.

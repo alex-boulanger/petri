@@ -157,9 +157,9 @@ void test_source_phase() {
     CHECK((emits == std::vector<uint64_t>{0, 4, 6, 9, 12}));
     EQ(sim.world().at(0, 0).param, 3);
 
-    // Control port: a value-0 pulse into SOURCE's control port sets period 64.
+    // A value-0 pulse from either side of SOURCE sets period 64.
     World c(4, 4);
-    c.set(1, 1, Op::Source, E, 4); // control port N
+    c.set(1, 1, Op::Source, E, 4);
     c.set(1, 0, Op::Source, S, 64);
     Sim mod(c);
     std::vector<uint64_t> a;
@@ -199,27 +199,62 @@ void test_every() {
 void test_ports_and_simultaneous_control() {
     World w(4, 4);
     w.set(0, 1, Op::Source, E, 64); // data into ADD's W side
-    w.set(1, 0, Op::Source, S, 64); // into ADD's N side
-    w.set(1, 1, Op::Add, E, 1);     // mounted E: control port N
+    w.set(1, 0, Op::Source, S, 64); // value into ADD's N side
+    w.set(1, 2, Op::Source, N, 64); // value into ADD's S side
+    w.set(1, 1, Op::Add, E, 1);
     w.set(2, 1, Op::Output, E, 1);
     Sim sim(w);
     auto notes = run(sim, 4);
-    // Control (value 0 -> param 0) applies before same-tick data.
+    // Both side arrivals set the value before same-tick data.
     EQ(notes.size(), 1u);
     if (!notes.empty()) EQ(notes[0].note.pitch, 60);
     EQ(sim.runtime(1, 1).param, 0);
+    EQ(sim.runtime(1, 1).control_tick, 1);
 
-    // Rotating the mounting moves the control port: N arrival becomes data.
-    w.at(1, 1).mount = S; // control port E
+    // Rotating moves all ports: N is now data, W is a value input.
+    w.at(1, 1).mount = S;
     Sim rot(w);
     rot.step();
     rot.step();
-    EQ(rot.runtime(1, 1).param, 1);
-    CHECK(pulse_at(rot, 1, 1, S)); // N arrival passed through as data, heading S
-    CHECK(pulse_at(rot, 1, 1, E));
-    notes = run(rot, 2);
-    EQ(notes.size(), 1u);
-    if (!notes.empty()) EQ(notes[0].note.pitch, 62);
+    EQ(rot.runtime(1, 1).param, 0);
+    CHECK(pulse_at(rot, 1, 1, S));
+    CHECK(!pulse_at(rot, 1, 1, E));
+
+    // A pulse entering through the output side is discarded.
+    World front(3, 1);
+    front.set(2, 0, Op::Source, W, 1);
+    front.set(1, 0, Op::Add, E, 5);
+    Sim blocked(front);
+    blocked.step();
+    blocked.step();
+    CHECK(!pulse_at(blocked, 1, 0));
+
+    // Simultaneous side values are applied N/E/S/W; the last side wins.
+    World both(5, 5);
+    both.set(0, 2, Op::Source, E, 64);
+    both.set(2, 0, Op::Source, S, 64);
+    both.set(2, 1, Op::Add, S, 2);
+    both.set(2, 4, Op::Source, N, 64);
+    both.set(2, 3, Op::Add, N, 3);
+    both.set(2, 2, Op::Add, E, 1);
+    both.set(3, 2, Op::Output, E, 1);
+    Sim priority(both);
+    const auto prioritized = run(priority, 4);
+    EQ(priority.runtime(2, 2).param, 3);
+    EQ(prioritized.size(), 1u);
+    if (!prioritized.empty()) EQ(prioritized[0].note.pitch, 65);
+
+    // TURN's input stays fixed by X while a side value changes its output.
+    World turn(3, 3);
+    turn.set(0, 1, Op::Source, E, 64);
+    turn.set(1, 0, Op::Source, S, 64);
+    turn.set(1, 1, Op::Turn, E, E);
+    Sim routed(turn);
+    routed.step();
+    routed.step();
+    EQ(routed.world().at(1, 1).mount, E);
+    EQ(routed.runtime(1, 1).param, N);
+    CHECK(pulse_at(routed, 1, 1, N));
 
     // X behaviour.
     World x(3, 1);
@@ -232,12 +267,17 @@ void test_ports_and_simultaneous_control() {
     EQ(e.world().at(0, 0).param, E);
     EQ(e.runtime(0, 0).param, E);
     CHECK(e.apply_now(at(Edit::Rotate, 1, 0)));
+    EQ(e.world().at(1, 0).mount, S);
+    EQ(e.world().at(1, 0).param, 0);
+    CHECK(e.apply_now(at(Edit::Param, 1, 0, 1)));
     EQ(e.world().at(1, 0).param, 1);
-    CHECK(!e.apply_now(at(Edit::Rotate, 2, 0)));
+    CHECK(e.apply_now(at(Edit::Rotate, 2, 0)));
+    EQ(e.world().at(2, 0).mount, S);
     // TURN heading wraps on manual edit; other params clamp.
     CHECK(e.apply_now(at(Edit::Param, 0, 0, -2)));
     EQ(e.runtime(0, 0).param, W);
-    CHECK(!e.apply_now(at(Edit::Param, 2, 0, 1)));
+    CHECK(e.apply_now(at(Edit::Param, 2, 0, 1)));
+    EQ(e.world().at(2, 0).param, 128);
 }
 
 void test_arithmetic_bounds() {
@@ -286,14 +326,27 @@ void test_count_wrap() {
     w.set(0, 0, Op::Source, E, 1);
     w.set(1, 0, Op::Count);
     Sim sim(w);
-    for (int i = 0; i < 32768; ++i) sim.step(); // 32767 hits
-    EQ(sim.runtime(1, 0).counter, 32767);
+    for (int i = 0; i < 128; ++i) sim.step(); // 127 hits
+    EQ(sim.runtime(1, 0).counter, 127);
     sim.step();
     EQ(sim.runtime(1, 0).counter, 0);
     bool saw = false;
     for (const Pulse& p : sim.pulses())
-        if (p.x == 1 && p.y == 0) saw = p.value == 32767;
+        if (p.x == 1 && p.y == 0) saw = p.value == 127;
     CHECK(saw);
+    CHECK(sim.apply_now(at(Edit::Param, 1, 0, -120))); // limit 8
+    for (int i = 0; i < 8; ++i) sim.step();
+    EQ(sim.runtime(1, 0).counter, 0);
+    EQ(sim.world().at(1, 0).param, 8);
+
+    World mod(3, 4);
+    mod.set(1, 0, Op::Source, S, 64);
+    mod.set(1, 1, Op::Add, S, 8);
+    mod.set(1, 2, Op::Count, E, 128);
+    Sim controlled(mod);
+    run(controlled, 3);
+    EQ(controlled.runtime(1, 2).param, 8);
+    EQ(controlled.world().at(1, 2).param, 128);
 }
 
 void test_collisions() {
@@ -309,17 +362,6 @@ void test_collisions() {
     CHECK(pulse_at(sim, 0, 1, S));
     // Injection is rejected when not playing (paused edits).
     CHECK(!sim.apply_now(inject(1, 1, E)));
-
-    // Outgoing collision: two data arrivals redirected to the same heading.
-    World t(4, 4);
-    t.set(0, 1, Op::Source, E, 64);
-    t.set(1, 0, Op::Source, S, 64);
-    t.set(1, 1, Op::Turn, W, E); // mounted W: control port S, both arrivals are data
-    Sim col(t);
-    col.step();
-    r = col.step();
-    EQ(r.dropped_pulses, 1);
-    EQ(std::count_if(col.pulses().begin(), col.pulses().end(), [](const Pulse& p) { return p.x == 1 && p.y == 1; }), 1);
 
     // Overload: keep 256 outgoing pulses by row-major cell then heading.
     World big(32, 32);
@@ -379,7 +421,7 @@ void test_selfmod_machine() {
         if (c != UINT64_MAX && first_control == UINT64_MAX) first_control = c;
         if (c != UINT64_MAX && c != first_control && second_control == UINT64_MAX) second_control = c;
         headings.insert(sim.runtime(6, 6).param);
-        if (i == 7) EQ(r.notes.size(), 1u); // E route before any control arrives
+        if (i == 4) EQ(r.notes.size(), 1u); // E route before any control arrives
     }
     EQ(first_control, 17); // 4th EVERY hit at tick 9, 8 cells to the control port
     EQ(second_control, 25);
@@ -412,7 +454,7 @@ void test_determinism() {
     CHECK(a == b);
     // Golden value: must match on host and Brick.
     std::printf("replay hash %016llx\n", static_cast<unsigned long long>(a));
-    CHECK(a == 0x7e0e9b2ddd4839bcull);
+    CHECK(a == 0x5552f0f4412096daull);
 }
 
 void test_panic_and_reset() {
@@ -614,6 +656,19 @@ void test_player() {
         p.update(1000 * ms);
         EQ(sim.pulses().size(), pulses); // source pulse moved; no injected pulse
     }
+    {
+        // Stop keeps a patch edit queued just before the next tick.
+        Sim sim(machine("pulse").world);
+        MockTransport t;
+        MidiOut out(t);
+        Player p(sim, out);
+        sim.queue(at(Edit::Erase, 5, 1));
+        sim.queue(inject(1, 1, E));
+        p.reset();
+        CHECK(sim.world().at(5, 1).op == Op::Empty);
+        CHECK(sim.pulses().empty());
+        EQ(sim.tick(), 0);
+    }
 }
 
 } // namespace
@@ -632,6 +687,16 @@ void test_world_io() {
             same = same && back.cells[i].op == w.cells[i].op && back.cells[i].mount == w.cells[i].mount &&
                    back.cells[i].param == w.cells[i].param && back.cells[i].octave == w.cells[i].octave;
         CHECK(same);
+    }
+    {
+        std::string old = world_to_json(machine("melody").world);
+        const size_t at = old.find("\"param\": 128");
+        CHECK(at != std::string::npos);
+        if (at != std::string::npos) old.replace(at, 12, "\"param\": 0");
+        World migrated;
+        std::string err;
+        CHECK(world_from_json(old, migrated, err));
+        EQ(migrated.at(3, 3).param, 128);
     }
     {
         World w;

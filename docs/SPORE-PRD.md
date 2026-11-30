@@ -39,22 +39,22 @@ M0 probe Pak extends the existing `--midi-list`/`--midi-test` commands and must 
 
 A pulse has a cell, cardinal heading and signed 16-bit integer value. Empty cells pass pulses unchanged. Each tick moves pulses one cell; leaving the grid destroys them. No edge wrapping. Use wider arithmetic intermediates and saturate to −32768…32767. Define `mod(x,n) = x - n*floor(x/n)` for positive n, including negative x.
 
-An operator has authored settings and separate runtime state. Mounting orientation is N/E/S/W (0/1/2/3); default E. For modulatable operators, the control port is the side to the left of mounting (N for E). Arrival side means the side of the cell the pulse enters, not its travel heading. An arrival on the control side is consumed and updates the primary runtime parameter; all other arrivals are data. Briefly mark each consumed control arrival on the operator's control side so a swallowed pulse is visible. Unless stated otherwise, a data operator emits its result on the pulse's incoming heading. SOURCE consumes all data; EVERY destroys non-passing hits. Manual mounting rotation changes the control port. Modulation never changes mounting. Empty cells, COUNT, FORK and OUTPUT have no control port.
+An operator has authored settings and separate runtime state. Mounting orientation is N/E/S/W (0/1/2/3); default E. Data enters from behind the mounting and normally leaves in its direction. The front-facing side discards incoming pulses. Both perpendicular sides consume pulses as live parameter values on SOURCE, TURN, ADD, MULT, MOD, COUNT, EVERY and RANDOM. FORK and OUTPUT have no value inputs and discard side arrivals. Empty cells pass pulses from every direction. TURN's mounting fixes its inputs, while its live heading determines its output; X rotates both mounting and heading. FORK sends a second output to its selected branch. Value arrivals are resolved before data, in N/E/S/W order so the last simultaneous value wins. Modulation never changes mounting or the authored parameter. SOURCE discards data arrivals; EVERY destroys non-passing hits. The icon flashes accent when a value pulse is consumed. See the [glossary](../GLOSSARY.md) for terms.
 
 | Glyph | Operator | Data behavior | Primary parameter (default) |
 |---|---|---|---|
 | S | SOURCE | Discard incoming data; emit value 0 in mounting direction when `tick % period == 0` | Period 1–64 (4) |
 | > | TURN | Redirect to absolute runtime heading | Heading 0–3 (E) |
-| Y | FORK | Duplicate forward and to the right of incoming heading, or left if branch mode is L | Branch R/L (R), manual only |
+| Y | FORK | Duplicate forward and to the right of mounting, or left if branch mode is L | Branch R/L (R), manual only |
 | + | ADD | Add parameter to input | −127…127 (1) |
 | * | MULT | Multiply input by parameter | −16…16 (2) |
 | % | MOD | Nonnegative modulo of input | Divisor 1–128 (7) |
-| # | COUNT | Replace input with counter, then increment; 32767 wraps to 0 | None; counter starts 0 |
+| # | COUNT | Replace input with counter, then increment; wrap at the live limit | Limit 1–128 (128); counter starts 0 |
 | / | EVERY | Pass unchanged on Nth, 2Nth, etc. hit | N 1–64 (4) |
 | R | RANDOM | Replace input with uniform integer in [0,N−1] | N 1–128 (4) |
 | O | OUTPUT | Request MIDI note and pass input unchanged | Channel 1–16 (1), manual only |
 
-SOURCE, TURN, ADD, MULT, MOD, EVERY and RANDOM are modulatable. Control input v maps to `min + mod(v-min,max-min+1)` (in-range values remain unchanged; zero wraps to the maximum for positive-only ranges, so a raw SOURCE pulse sets e.g. period 64; the inspector shows the resulting value). Manual edits clamp. COUNT wraps independently; arithmetic saturates; use MOD for periodic arithmetic. EVERY has a hit counter initially 0; increment before testing divisibility; retain count when N changes (use unsigned 64-bit count). SOURCE uses global phase, including the tick on which a new period takes effect. Tick 0 emits immediately when playing starts.
+SOURCE, TURN, ADD, MULT, MOD, COUNT, EVERY and RANDOM are modulatable. Control input v maps to `min + mod(v-min,max-min+1)` (in-range values remain unchanged; zero wraps to the maximum for positive-only ranges, so a raw SOURCE pulse sets e.g. period 64; the inspector shows the resulting value). Manual edits clamp. COUNT keeps its counter within the live limit; arithmetic saturates; use MOD for periodic arithmetic. EVERY has a hit counter initially 0; increment before testing divisibility; retain count when N changes (use unsigned 64-bit count). SOURCE uses global phase, including the tick on which a new period takes effect. Tick 0 emits immediately when playing starts.
 
 **Intentional POC constraint:** cardinal-only closed feedback paths have even lengths, so 5-, 7- or 9-step feedback loops are impossible. Odd source periods remain available. Whether to add a one-tick DELAY operator is an explicit M1 listening decision, recorded in the decision record; do not add it outside that decision.
 
@@ -62,9 +62,9 @@ SOURCE, TURN, ADD, MULT, MOD, EVERY and RANDOM are modulatable. Control input v 
 
 1. Apply queued player edits in input order, including injections. Injected pulses join the initial pulse set at the cursor with value 0 and chosen heading; they move on this tick without processing the origin cell.
 2. Move existing pulses to adjacent cells. Discard off-grid arrivals. Step 5 leaves existing pulses unique per cell/heading, so only injections can collide on arrival: an injection that reaches the same cell/incoming side as an existing pulse or an earlier injection is discarded. Rejected arrivals have no state or RNG effects.
-3. In row-major cell order (top-to-bottom, left-to-right), process control arrivals in N/E/S/W arrival-side order; last wins. Complete all control updates before processing any data.
-4. Process data in the same cell/side order, updating counters and RNG and collecting note requests. FORK emits forward before branch. Then emit due SOURCE pulses in row-major order. All outgoing pulses stay at the current cell until next tick.
-5. Resolve outgoing collisions: first generated pulse per cell/heading wins. Keep at most 256 outgoing pulses by row-major cell order then N/E/S/W heading. Dropped outgoing pulses do not roll back operator state, RNG or note requests. Show overflow/dropped-event status. Deduplicate/cap MIDI requests as below.
+3. In row-major cell order (top-to-bottom, left-to-right), process both perpendicular value-input arrivals in N/E/S/W arrival-side order; last wins. Complete all live value updates before processing data.
+4. Process only rear data arrivals, updating counters and RNG and collecting note requests. Discard other operator arrivals. FORK emits forward before branch. Then emit due SOURCE pulses in row-major order. All outgoing pulses stay at the current cell until next tick.
+5. Keep at most 256 outgoing pulses by row-major cell order then N/E/S/W heading. Dropped outgoing pulses do not roll back operator state, RNG or note requests. Show overflow/dropped-event status. Deduplicate/cap MIDI requests as below.
 6. Publish immutable render snapshot and increment tick. No drawing or MIDI device access inside the simulation.
 
 Use a specified PRNG (xorshift32, shifts 13/17/5 on uint32, nonzero seed, rejection sampling for unbiased bounded integers, capped at 32 attempts and then falling back to plain modulo so work stays bounded). One world PRNG is consumed in processing order, so an edit elsewhere in the layout can change a RANDOM's sequence; this is accepted. Same authored world, seed and tick-indexed actions must produce identical events on host and Brick. Bound work and queues; feedback is intentional, never an excuse for unbounded processing.
@@ -79,34 +79,35 @@ Fixed velocity 100. Gate is a global world setting, 10–200% of a tick in 10% s
 
 Optional Clock OUT sends F8 at 24 PPQN (six clocks per simulation tick), FA on fresh start, FB on resume and FC on pause/stop. Use the same monotonic scheduler; no clock while stopped. Keep clock out disabled by default. No clock input or DAW synchronization claims.
 
-- **Play/Pause (START):** pause silences active notes and freezes simulation state, tick, counters and PRNG. Resume continues at the next unprocessed tick, no catch-up. Pending injection discarded on pause.
+- **Play/Pause (right button / START):** pause silences active notes and freezes simulation state, tick, counters and PRNG. Resume continues at the next unprocessed tick, no catch-up. Pending injection discarded on pause.
+- **Stop (center button / SELECT):** apply queued authored edits, discard injections, silence notes, clear pulses, restore authored parameters, and reset tick/counters/PRNG to the saved seed. The layout stays; the next Play starts at tick 0. Stop works in every dialog and mode.
 - **Panic (L2+R2):** immediate stop, cancel pending events/edits, clear pulses and send tracked Note Offs plus CC120/123 on all 16 channels of the selected output. Preserve layout, runtime parameters, counters, PRNG and tick. Explicit START required to resume. Panic wins over other button actions, in any menu.
-- **Reset (world menu, confirm):** stop and clean MIDI, clear transient state, restore authored parameters, reset tick/counters/PRNG to saved seed. Layout unchanged; next Play starts at tick 0.
 - **Exit/disconnect/suspend:** stop, clear pulses and cancel notes/clock; attempt cleanup if connected. On connect/reconnect or application startup, send CC120/123 on all channels before enabling playback. Never auto-resume after a fault or suspend. Use dedicated MIDI destination; panic affects all its channels.
 
 Handle available OS lifecycle hooks and SIGTERM/SIGINT using safe shutdown signaling. No guarantee of Note Off on unplug, SIGKILL or sudden power loss; receiving synth may ignore cleanup CCs. Document manual synth/interface panic or reset as fallback. Verify recovery on reconnect/next launch rather than promising impossible cleanup.
 
 ## 5. Gamepad and presentation
 
-Controls, layout, type sizes and themes are defined by [ADR 0001](adr/0001-gamepad-ui.md), which replaces the v0.3 chord table. In short:
+The layout, type sizes and themes were established by [ADR 0001](adr/0001-gamepad-ui.md). Current controls are:
 
 | Input | Action |
 |---|---|
 | D-pad | Cursor/menu navigation; repeat on hold |
-| Hold Y + D-pad | Jump the cursor to the next beat line (every 4 cells) |
-| A | Empty cell: operator popup (last used preselected; A places). Occupied cell: edit dialog (value, octave, change type) |
-| B | Occupied cell: action popup, MOVE (preselected) or ERASE. Back in every popup, dialog and mode |
-| X | Rotate clockwise (TURN also turns heading; FORK toggles R/L) |
+| Hold Y | Replace operator icons with centered live values and show every operator's route; TURN keeps its arrow |
+| Hold Y + D-pad | Keep values visible and jump the cursor to the next beat line (every 4 cells) |
+| A | Empty cell: operator popup (last used preselected; A places). Occupied cell: edit dialog with MOVE preselected, then value, octave, change type |
+| B | Occupied cell: ERASE confirmation menu. Back in every popup, dialog and mode |
+| X | Rotate clockwise (TURN rotates its mounting and heading; FORK branch is edited with L1/R1) |
 | L1/R1 | Primary value −/+; repeat after 350 ms, ×5 steps after 1 s (TURN always ±1) |
 | L2 | Undo (one level) |
 | R2 | Aim mode: each D-pad press injects a value-0 pulse that way while playing; B/R2 leave |
-| START | Play/stop (stop silences all notes) |
-| SELECT | Toggle info strip |
-| MENU | Main menu: tempo, gate, root, scale, theme, load, reset, panic, controls, exit |
+| Right button / START | Play/pause; pause silences notes but keeps the current tick and pulses |
+| Center button / SELECT | Stop; silence notes and reset playback to tick 0 |
+| Left button / MENU | Main menu: tempo, gate, root, scale, theme, info strip, load, panic, controls, exit |
 
-No two-button chords for edits. Erase is never one press (B, ↓, A). Move (from the B popup) and Aim are explicit modes with an accent frame; B always leaves. Edits are atomic at tick boundaries; while paused they apply immediately. Move retains authored settings and resets the moved operator's runtime state; undo restores previous authored cells and resets their runtime state, without replaying or restoring pulses. Manual parameter edits start from the displayed runtime value and write both authored and runtime values. A held repeat is one undo step. Load, reset and exit need A twice; loading stops playback. Tempo applies at the next tick boundary, scale/root/gate at the next note; already-sent notes keep their scheduled Note Off.
+No two-button chords for edits. Erase takes B, A. Move takes A, A on an occupied cell. Move and Aim are explicit modes with an accent frame; B always leaves. Edits are atomic at tick boundaries; while paused they apply immediately. Move retains authored settings and resets the moved operator's runtime state; undo restores previous authored cells and resets their runtime state, without replaying or restoring pulses. Manual parameter edits start from the displayed runtime value and write both authored and runtime values. A held repeat is one undo step. Load and exit need A twice; loading stops playback. Tempo applies at the next tick boundary, scale/root/gate at the next note; already-sent notes keep their scheduled Note Off.
 
-**Presentation:** native 1024 × 768; the 16 × 12 grid fills the screen with 64 px cells (this settles the 16 × 12 vs 20 × 14 question). Everything else is a dismissible dialog, toast or info strip. Integer-scaled 5×7 bitmap text: 28 px minimum for sentences, 21 px only for in-cell values. Three curated 9-slot palettes (PAPER default, SUN, NIGHT) used as background/foreground pairs, with an accent reserved for sound and attention. A pulse fills its cell in a muted grey with its value and steps once per tick, leaving a 4 px dithered trail; operators are never inverted; an OUTPUT playing a note turns accent with the note name. No grid lines: a dot per cell, a cross every 4 cells. Mounting, control port, TURN's runtime arrow and pulses stay distinct by shape, not color.
+**Presentation:** native 1024 × 768; the 16 × 12 grid fills the screen with 64 px cells (this settles the 16 × 12 vs 20 × 14 question). Everything else is a dismissible dialog, toast or info strip. Integer-scaled 5×7 bitmap text: 28 px minimum for sentences; pulse and Y-revealed values use the same size rule. Four curated 9-slot palettes, two light (PAPER default, SUN) and two dark (NIGHT, VOLT), used as background/foreground pairs: neutral operators, a signal hue for pulses, trails and routes, and a contrasting accent reserved for sound and attention. A pulse fills its cell in the signal hue with its centered value and steps once per tick. One previous empty cell keeps a 4 px Bayer dither that fades away from the pulse and narrows toward its center, rotated with the pulse's travel direction. Operators are never inverted; an OUTPUT playing a note turns accent with the note name unless Y is held. No grid lines: a dot per cell, a cross every 4 cells. Instead of a mounting mark, the cursor's operator shows its route: 4 px dots across empty cells to the first operator or the grid edge, ending in a plug in the gap before the target (solid for data, split for a value input); routes that feed nothing are dimmer. Route marks never enter an operator's icon. Holding Y shows every operator's route. TURN's arrow indicates its live output heading. Y reveals all live values, including while Y+D-pad jumps. Large Play, Pause, Stop and title-case value popins appear at the bottom; entering an operator cell shows its value. No control-port markers.
 
 ## 6. Persistence and implementation
 
@@ -125,7 +126,7 @@ C++17, SDL2 bitmap renderer, ALSA RawMIDI and Mac bridge on Brick. No kernel cha
 | Gate | Deliverable and exit criteria |
 |---|---|
 | M0 — Hardware + readability | Reproducible desktop/ARM64 build, probe Pak (extending existing MIDI commands), button/lifecycle diagnostics, static UI mockups. Owner confirms MIDI Note On/Off on each transport tried and legibility; report each transport separately. |
-| M1 — Audible mechanics | Headless engine, ten operators, real desktop MIDI sink and thin keyboard/gamepad test harness. Audition reference machines and tune rules by ear; no polished UI required. Record decisions on DELAY and on the control-port model (keep "left of mounting" or change it). Owner plays a five-minute jam and explicitly approves or requests changes before M2. |
+| M1 — Audible mechanics | Headless engine, ten operators, real desktop MIDI sink and thin keyboard/gamepad test harness. Audition reference machines and tune rules by ear; no polished UI required. The directional port model is recorded above. Owner plays a five-minute jam and explicitly approves or requests changes before M2. |
 | M2 — First playable | Complete controller editor, inspector, live modulation, move/undo/injection, save/load, panic, MIDI scheduler and starter world. Use on Brick with a real synth through either transport. |
 | M3 — Reliability | Hardware performance and fault tests on each transport used, standalone USB-host MIDI with a class-compliant device, optional Clock OUT integration, clean Pak deployment and docs. Owner signs off. |
 
@@ -137,7 +138,7 @@ M0 and M1 may proceed in parallel while awaiting physical results; no claim of B
 
 - **Pulse:** SOURCE → OUTPUT. Period and path distance predict note timing.
 - **Melody:** SOURCE → COUNT → MOD 7 → OUTPUT; verify ascending scale, repeat and negative degree mapping.
-- **Self-modulation:** forked source branch → EVERY 4 → RANDOM 4 → TURN control port; main branch enters a non-control side. Verify fourth-hit behavior, delayed control arrival and routing changes while playing. Use fixed seed and non-conflicting geometry; all four routes may be used, including silent routes.
+- **Self-modulation:** forked source branch → EVERY 4 → RANDOM 4 → TURN side value input; a second SOURCE feeds TURN's rear data input. Verify fourth-hit behavior, delayed value arrival and routing changes while playing. Use fixed seed and non-conflicting geometry; all four routes may be used, including silent routes.
 - **Feedback:** rectangular closed path with TURN corners, ADD +1, MOD 7 and pass-through OUTPUT. Inject one pulse, no SOURCE in loop; verify uninterrupted, repeating pitch sequence and known even loop period for at least 120 laps.
 - **Jam:** owner starts from starter world and modifies a melodic and a rhythmic branch, injects a pulse, moves/undoes an operator and uses panic without leaving the grid. Record five minutes on desktop in M1 and on Brick in M2; note musical variety, control predictability and time spent navigating. Owner must want to keep some musical material; if not, revise rules before adding features.
 
@@ -162,7 +163,7 @@ Do not add a synth, a network protocol beyond the existing bridge, autonomous ce
 - Mac ADB bridge added as a supported, verified Brick transport; USB host stays the standalone target. Failure policy no longer blocks Brick work on USB host alone.
 - GEN-BRICK deprecated; only its MIDI transport layer and Mac helper are reused. Transport/scheduler layering specified. Desktop MIDI via existing CoreMIDI code, no new library.
 - Global gate setting (10–200%, saved in world) and pentatonic scales added.
-- Data-operator output heading and EVERY/SOURCE consumption stated; consumed control arrivals are shown; 0→max control wrap documented.
+- Directional data and two side value inputs stated; consumed value arrivals flash the icon; 0→max value wrap documented.
 - Ingress collision rule simplified to injections only; rejection sampling bounded; global-PRNG layout sensitivity accepted.
 - Missed-deadline policy changed from pause to drop-and-count, with pause only on sustained lag; I/O kept off the scheduler thread.
 - DELAY and control-port model made explicit M1 decisions. A on occupied cell defined. R2 acts on release. 20 × 14 mockup uses 22 px cells.

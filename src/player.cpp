@@ -30,6 +30,7 @@ void Player::panic() {
 
 void Player::reset() {
     playing_ = false;
+    sim_.flush_edits(); // keep authored edits made just before Stop
     sim_.reset();
     midi_.panic();
     last_ = TickResult{};

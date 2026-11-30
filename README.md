@@ -1,12 +1,12 @@
 # Spore
 
-Gamepad-native spatial dataflow MIDI instrument for the TrimUI Brick / NextUI. Operators sit on a grid; moving pulses carry integers through them and play MIDI. See the [PRD](docs/SPORE-PRD.md).
+Gamepad-native spatial dataflow MIDI instrument for the TrimUI Brick / NextUI. Operators sit on a grid; moving pulses carry integers through them and play MIDI. See the [glossary](GLOSSARY.md) for terms and the [PRD](docs/SPORE-PRD.md) for the rules.
 
 | PAPER (light, default)                                    | NIGHT (dark)                                             |
 | --------------------------------------------------------- | -------------------------------------------------------- |
 | ![Spore on the Brick, PAPER palette](docs/light-mode.png) | ![Spore on the Brick, NIGHT palette](docs/dark-mode.png) |
 
-Grey cells are pulses carrying their value, with a dithered trail behind them. Black or white icons are operators, and an OUTPUT shows the note it just played in the accent colour. The screen design is in [ADR 0001](docs/adr/0001-gamepad-ui.md).
+Grey cells are pulses carrying their value, with a tapered dithered trail behind them. Black or white icons are operators, and an OUTPUT shows the note it just played in the accent colour. Earlier screen decisions are recorded in [ADR 0001](docs/adr/0001-gamepad-ui.md); current controls are below.
 
 **Current stage: M1 (audible mechanics).** Headless engine, all ten operators, MIDI scheduler, real desktop MIDI, a terminal keyboard harness, and the on-device gamepad screen. Your patch is autosaved; named save slots (M2) aren't built yet. The earlier GEN-BRICK POC is retired; only its MIDI transport code and the Mac bridge carry over.
 
@@ -46,17 +46,17 @@ One command builds and opens the same 1024×768 gamepad screen that runs on the 
 make gui                    # your last patch (first run: "pulse"), MIDI to the CoreMIDI source "Spore"
 make gui MOCK=1             # no MIDI, render only
 make gui MACHINE=selfmod    # start from a reference machine (`./build/host/spore machines` lists them)
-make gui THEME=night        # palette: paper (default), sun, night
+make gui THEME=night        # palette: paper (default), sun, night, volt
 ```
 
 | Key             | Brick button                                               |
 | --------------- | ---------------------------------------------------------- |
 | arrows          | D-pad                                                      |
-| `a` `b` `x` `y` | A B X Y (hold `y` + arrows to jump to the next beat point) |
+| `a` `b` `x` `y` | A B X Y (hold `y` for values; add arrows to jump) |
 | `q` `w`         | L1 / R1                                                    |
 | `1` `2`         | L2 / R2                                                    |
-| Enter           | START (play/stop)                                          |
-| Tab             | SELECT (info strip)                                        |
+| Enter           | right button: play/pause                                   |
+| Tab             | center button: stop and reset playback                     |
 | Esc             | MENU (exit is in the menu; or close the window)            |
 
 Then `make pak` and `make ship` put it on the Brick.
@@ -95,6 +95,7 @@ There are no save slots yet. The current patch is autosaved about a second after
 - **Brick:** `/mnt/SDCARD/Tools/tg5040/Spore.pak/world.json`. `make ship` doesn't touch it.
 - **Mac:** `~/.spore-world.json`. Set `SPORE_WORLD=/path/file.json` to use another file.
 - **What's saved:** the authored patch only: operators, mountings, parameters, octaves, tempo, gate, root, scale and seed. Pulses, counters and live values aren't saved, so a restored patch starts from tick 0.
+- **Earlier patches:** files from 0.1.0 still load, but routes that used the old all-side data rule or single value-input side can play differently. Save a copy before editing one.
 - **Start over:** MENU → LOAD a reference machine; it replaces the patch and gets autosaved. Or delete the file.
 - **Unreadable file** (corrupt or from a newer version): it's renamed to `world.json.bad`, kept, and Spore starts from `pulse`.
 
@@ -113,7 +114,7 @@ In Live 12: **Settings → Link, Tempo & MIDI → Input: Spore → Track On**. T
 | --------------------- | ---------------------------------------------------------------------- |
 | arrows                | move cursor                                                            |
 | `s > y + * % # / r o` | place SOURCE, TURN, FORK, ADD, MULT, MOD, COUNT, EVERY, RANDOM, OUTPUT |
-| `x`                   | rotate mounting (TURN also rotates heading; FORK toggles branch R/L)   |
+| `x`                   | rotate mounting (TURN also rotates heading; FORK branch uses `[` / `]`) |
 | `[` `]` / `{` `}`     | primary parameter ±1 / ±10                                             |
 | `e` `E`               | OUTPUT octave                                                          |
 | `d`                   | erase                                                                  |
@@ -126,7 +127,7 @@ In Live 12: **Settings → Link, Tempo & MIDI → Input: Spore → Track On**. T
 | `b B` `v V` `n N` `c` | tempo, gate, root, scale                                               |
 | `q`                   | quit (sends all notes off)                                             |
 
-On the grid, each cell shows its glyph and an arrow. The arrow is TURN's live heading, or the mounting direction for other operators; FORK shows `r`/`l` for its branch. The control port is the side to the left of the mounting arrow, and the inspector line names it. An operator flashes magenta when it consumes a control pulse. Amber arrows are pulses, and `░` marks fading trails.
+On the grid, each cell shows its glyph and direction. TURN's arrow is its live output heading; other arrows show mounting. Data enters from behind the mounting and normally leaves in its direction. A pulse from either perpendicular side sets a value on operators that accept one. The icon flashes magenta when it consumes such a pulse. Amber arrows are pulses, and `░` marks fading trails.
 
 The feedback machine and the starter's bass loop stay silent until you inject: start playback, then press `i` → at the suggested cursor.
 
@@ -137,23 +138,24 @@ Two transports (PRD §2). Both are chosen automatically, and the bridge wins whi
 - **Mac bridge (verified in GEN-BRICK):** bottom USB-C to the Mac. Run `make run-mac-bridge` and keep it running; it creates the CoreMIDI source `Spore Brick`. With several ADB devices, add `ADB_SERIAL=<serial>`. After a replug, restart it to restore the port forward.
 - **USB host:** a class-compliant MIDI device on the rear USB-C host port (ALSA RawMIDI). Not yet verified with a real device.
 
-Install with `make ship` (see [Ship to the Brick](#ship-to-the-brick)), or for a mounted SD card with `make deploy SD_ROOT=/path/to/card`. Then open **Tools → Spore** in NextUI. The screen follows [ADR 0001](docs/adr/0001-gamepad-ui.md): the grid fills the screen, and everything else is a dialog you can close. Your patch is autosaved (see [Your patch is saved automatically](#your-patch-is-saved-automatically)). Output goes to `debug.log`, including every raw button press.
+Install with `make ship` (see [Ship to the Brick](#ship-to-the-brick)), or for a mounted SD card with `make deploy SD_ROOT=/path/to/card`. Then open **Tools → Spore** in NextUI. The grid fills the screen, and everything else is a dialog you can close. Your patch is autosaved (see [Your patch is saved automatically](#your-patch-is-saved-automatically)). Output goes to `debug.log`, including every raw button press.
 
 | Button         | Action                                                                                                 |
 | -------------- | ------------------------------------------------------------------------------------------------------ |
 | D-pad          | move cursor (repeats on hold)                                                                          |
-| hold Y + D-pad | jump to the next beat line (every 4 cells)                                                             |
-| A              | empty cell: operator popup (A again places the last one used); occupied cell: edit value, octave, type |
-| B              | occupied cell: MOVE / ERASE popup (move is B, A; erase is B, ↓, A); back out of anything               |
-| X              | rotate (TURN also turns its heading; FORK toggles R/L)                                                 |
+| hold Y         | reveal live operator values and every operator's route; TURN keeps its arrow                          |
+| hold Y + D-pad | keep values visible and jump to the next beat line (every 4 cells)                                   |
+| A              | empty cell: operator popup (A again places the last one used); occupied cell: MOVE preselected, then edit value, octave, type |
+| B              | occupied cell: ERASE menu (B, A deletes); back out of anything                                         |
+| X              | rotate (TURN also turns its heading; FORK branch changes with L1/R1)                                  |
 | L1 / R1        | value −/+ (hold to repeat; faster after 1 s)                                                           |
 | L2             | undo                                                                                                   |
 | R2             | aim mode while playing: each D-pad press injects a pulse that way; B or R2 to leave                    |
-| START          | play/stop (stopping silences all notes)                                                                |
-| SELECT         | show/hide the info strip                                                                               |
-| MENU           | menu: tempo, gate, root, scale, theme (PAPER / SUN / NIGHT), load, reset, panic, controls, exit        |
+| right (START)  | play/pause; pause silences notes but keeps the tick and pulses                                         |
+| center (SELECT)| stop; silence notes, clear pulses and counters, restart at tick 0 next time                           |
+| left (MENU)    | menu: tempo, gate, root, scale, theme (PAPER / SUN / NIGHT / VOLT), info strip, load, panic, controls, exit   |
 
-A pulse fills its cell in a muted grey with its value and steps once per tick, leaving a dithered trail behind it. An OUTPUT turns the accent colour and shows the note it played. There are no grid lines: a dot marks each cell and a cross every 4th. On a cell, the solid bar is the mounting and the hollow box is the control port; it fills with the accent when it consumes a control pulse. A button with an unknown number shows `BUTTON n NOT MAPPED`; the mapping is in `joy_button` in `src/gui.cpp`.
+A pulse fills its cell in the theme's signal hue with a centered value, sized like Y-revealed operator values. It steps once per tick. One 4 px dithered cell fades behind it, oriented along its travel direction. An OUTPUT turns the accent colour and shows the note it played when Y is released. There are no grid lines: a dot marks each cell and a cross every 4th. The cursor uses the palette accent. Operator icons fill their cells; holding Y temporarily replaces them with centered live values. Moving the cursor onto an operator shows its value in a bottom popin. With the cursor on an operator, a dotted route shows where its output goes, up to the first operator or the grid edge. A solid plug before the target means the pulse arrives as data, a split plug means it sets a value input; a dim route without a plug feeds nothing. TURN's arrow shows its live output. Large Play, Pause, Stop and title-case value popins appear at the bottom. A button with an unknown number shows `BUTTON n NOT MAPPED`; the mapping is in `joy_button` in `src/gui.cpp`.
 
 On the Mac, `make gui` opens the same screen (see [Try the Brick screen on the Mac](#try-the-brick-screen-on-the-mac)).
 

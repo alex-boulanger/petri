@@ -224,6 +224,7 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
             return false;
         }
         const OpInfo& in = info(op);
+        if (op == Op::Count && param == 0) param = in.def; // pre-limit COUNT patches
         if (param < in.min || param > in.max) {
             err = where + "param " + std::to_string(param) + " out of range for " + in.name;
             return false;

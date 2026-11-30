@@ -9,11 +9,11 @@ const OpInfo kInfo[kOpCount] = {
     {'.', "EMPTY", false, false, 0, 0, 0},
     {'S', "SOURCE", true, true, 1, 64, 4},
     {'>', "TURN", true, true, 0, 3, E},
-    {'Y', "FORK", false, false, 0, 1, 0},
+    {'Y', "FORK", true, false, 0, 1, 0},
     {'+', "ADD", true, true, -127, 127, 1},
     {'*', "MULT", true, true, -16, 16, 2},
     {'%', "MOD", true, true, 1, 128, 7},
-    {'#', "COUNT", false, false, 0, 0, 0},
+    {'#', "COUNT", true, true, 1, 128, 128},
     {'/', "EVERY", true, true, 1, 64, 4},
     {'R', "RANDOM", true, true, 1, 128, 4},
     {'O', "OUTPUT", true, false, 1, 16, 1},
@@ -147,12 +147,7 @@ bool Sim::apply(const Edit& e, std::vector<Pulse>* injections) {
         reset_runtime(e.x, e.y);
         return true;
     case Edit::Rotate:
-        if (c.op == Op::Fork) {
-            c.param ^= 1;
-            r.param = c.param;
-            return true;
-        }
-        if (!i.modulatable) return false;
+        if (c.op == Op::Empty) return false;
         c.mount = static_cast<uint8_t>((c.mount + 1) & 3);
         if (c.op == Op::Turn) {
             c.param = (c.param + 1) & 3;
@@ -165,6 +160,7 @@ bool Sim::apply(const Edit& e, std::vector<Pulse>* injections) {
         r.param = c.op == Op::Turn ? floor_mod(v, 4)
                                    : static_cast<int32_t>(std::min<int64_t>(i.max, std::max<int64_t>(i.min, v)));
         c.param = r.param;
+        if (c.op == Op::Count) r.counter %= r.param;
         return true;
     }
     case Edit::Octave:
@@ -240,28 +236,26 @@ TickResult Sim::step() {
     for (const Pulse& p : pulses_) arrive(p, false);
     for (const Pulse& p : injections) arrive(p, true);
 
-    // 3. Control arrivals, all before any data.
-    consumed_.assign(ports, 0);
+    // 3. The two sides perpendicular to the mounting accept control values.
+    //    Both are read against the authored mounting, including for TURN.
+    //    N/E/S/W order makes the last simultaneous control arrival win.
     for (size_t c = 0; c < world_.cells.size(); ++c) {
         const Cell& cell = world_.cells[c];
         if (!info(cell.op).modulatable) continue;
-        const size_t slot = c * 4 + static_cast<size_t>(left_of(cell.mount));
-        if (arrival_[slot] < 0) continue;
-        rt_[c].param = control_map(cell.op, arrivals_[static_cast<size_t>(arrival_[slot])].value);
-        rt_[c].control_tick = tick_;
-        consumed_[slot] = 1;
+        for (int side = 0; side < 4; ++side) {
+            if (side != left_of(cell.mount) && side != right_of(cell.mount)) continue;
+            const size_t slot = c * 4 + static_cast<size_t>(side);
+            if (arrival_[slot] < 0) continue;
+            rt_[c].param = control_map(cell.op, arrivals_[static_cast<size_t>(arrival_[slot])].value);
+            if (cell.op == Op::Count) rt_[c].counter %= rt_[c].param;
+            rt_[c].control_tick = tick_;
+        }
     }
 
-    // 4. Data, then due sources. 5. Outgoing collisions: first per cell/heading wins.
+    // 4. Only the rear inlet accepts data. An arrival at the output is dropped.
+    //    Each cell has at most one data arrival, so outgoing headings are unique.
     out_.clear();
-    out_slot_.assign(ports, -1);
     auto emit = [&](size_t c, int heading, int32_t value) {
-        const size_t slot = c * 4 + static_cast<size_t>(heading);
-        if (out_slot_[slot] >= 0) {
-            ++result.dropped_pulses;
-            return;
-        }
-        out_slot_[slot] = static_cast<int32_t>(out_.size());
         out_.push_back({static_cast<int16_t>(c % static_cast<size_t>(width)),
                         static_cast<int16_t>(c / static_cast<size_t>(width)),
                         static_cast<uint8_t>(heading), static_cast<int16_t>(value)});
@@ -272,15 +266,16 @@ TickResult Sim::step() {
         Runtime& r = rt_[c];
         for (size_t side = 0; side < 4; ++side) {
             const size_t slot = c * 4 + side;
-            if (arrival_[slot] < 0 || consumed_[slot]) continue;
+            if (arrival_[slot] < 0) continue;
             const Pulse& p = arrivals_[static_cast<size_t>(arrival_[slot])];
-            const int h = p.heading;
+            if (cell.op != Op::Empty && p.heading != cell.mount) continue;
+            const int h = cell.mount;
             const int16_t v = p.value;
             r.has_input = true;
             r.last_input = v;
             if (cell.op != Op::Empty) r.active_tick = tick_;
             switch (cell.op) {
-            case Op::Empty: emit(c, h, v); break;
+            case Op::Empty: emit(c, p.heading, v); break;
             case Op::Source: break;
             case Op::Turn: emit(c, r.param, v); break;
             case Op::Fork:
@@ -292,7 +287,7 @@ TickResult Sim::step() {
             case Op::Mod: emit(c, h, floor_mod(v, r.param)); break;
             case Op::Count: {
                 const int32_t out = r.counter;
-                r.counter = r.counter == 32767 ? 0 : r.counter + 1;
+                r.counter = (r.counter + 1) % r.param;
                 emit(c, h, out);
                 break;
             }

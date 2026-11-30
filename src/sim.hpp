@@ -23,7 +23,7 @@ struct OpInfo {
     char glyph;
     const char* name;
     bool has_param;   // L1/R1 editable primary parameter
-    bool modulatable; // has a control port
+    bool modulatable; // both perpendicular sides accept a live value
     int min, max, def;
 };
 const OpInfo& info(Op op);
@@ -39,7 +39,7 @@ int pitch(int32_t degree, int root, Scale scale, int octave);
 
 struct Cell {
     Op op = Op::Empty;
-    uint8_t mount = E;  // N/E/S/W
+    uint8_t mount = E;  // data heading through the operator; TURN's input axis
     int32_t param = 0;  // primary parameter (TURN heading, FORK 0=R 1=L, OUTPUT channel 1-16)
     uint8_t octave = 4; // OUTPUT only, 2-6
 };
@@ -145,9 +145,7 @@ private:
     // Scratch buffers reused every tick.
     std::vector<int32_t> arrival_; // index into arrivals_ per cell*4+side, -1 if none
     std::vector<Pulse> arrivals_;
-    std::vector<uint8_t> consumed_;
     std::vector<Pulse> out_;
-    std::vector<int32_t> out_slot_;
 };
 
 uint64_t trace_hash(uint64_t h, const TickResult& r);

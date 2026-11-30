@@ -245,7 +245,7 @@ private:
         case Right: move_cursor(1, 0); break;
         case Left: move_cursor(-1, 0); break;
         case 'x':
-            if (cell.op == Op::Empty || cell.op == Op::Count || cell.op == Op::Output) {
+            if (cell.op == Op::Empty) {
                 status_ = "Rotate: N/A";
                 break;
             }
@@ -349,10 +349,9 @@ private:
             s += " ";
             s += info(c.op).glyph;
         }
-        // Orientation: TURN shows its live heading; others their mounting; FORK its branch.
+        // TURN shows its live output; other operators show their mounting.
         if (c.op == Op::Turn) s += std::string("\x1b[38;5;121m") + kArrow[r.param & 3];
-        else if (c.op == Op::Fork) s += std::string("\x1b[38;5;121m") + (c.param ? "l" : "r");
-        else if (info(c.op).modulatable) s += std::string("\x1b[38;5;65m") + kArrow[c.mount];
+        else if (c.op != Op::Empty) s += std::string("\x1b[38;5;65m") + kArrow[c.mount];
         else s += " ";
         // Pulse / fading trail.
         if (pulse_dir >= 0) s += std::string("\x1b[38;5;214m") + kArrow[pulse_dir];
@@ -371,10 +370,17 @@ private:
         std::string s;
         std::snprintf(b, sizeof(b), "(%2d,%2d) %-6s", cx_, cy_, in.name);
         s += b;
-        if (in.modulatable) {
-            std::snprintf(b, sizeof(b), " mount %c  ctrl %c", kDirName[c.mount], kDirName[left_of(c.mount)]);
+        if (c.op == Op::Source) {
+            std::snprintf(b, sizeof(b), " out %c", kDirName[c.mount]);
+            s += b;
+        } else if (c.op == Op::Turn) {
+            std::snprintf(b, sizeof(b), " data in %c", kDirName[opposite(c.mount)]);
+            s += b;
+        } else if (c.op != Op::Empty) {
+            std::snprintf(b, sizeof(b), " data %c->%c", kDirName[opposite(c.mount)], kDirName[c.mount]);
             s += b;
         }
+        if (in.modulatable) s += "  value from either side";
         switch (c.op) {
         case Op::Turn: std::snprintf(b, sizeof(b), "  heading %c (live %c)", kDirName[c.param & 3], kDirName[r.param & 3]); s += b; break;
         case Op::Fork: s += c.param ? "  branch L" : "  branch R"; break;

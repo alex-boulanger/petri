@@ -35,7 +35,7 @@ run: host
 
 # Gamepad screen on the Mac, same render as the Brick. Restores the last
 # patch; MACHINE=selfmod starts from a reference machine instead.
-# THEME=sun|night, MOCK=1 for no MIDI.
+# THEME=sun|night|volt, MOCK=1 for no MIDI.
 gui: host
 	SPORE_THEME="$(THEME)" ./build/host/spore gui $(MACHINE) $(if $(MOCK),--mock)
 

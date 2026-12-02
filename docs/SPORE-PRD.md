@@ -39,12 +39,12 @@ M0 probe Pak extends the existing `--midi-list`/`--midi-test` commands and must 
 
 A pulse has a cell, cardinal heading and signed 16-bit integer value. Empty cells pass pulses unchanged. Each tick moves pulses one cell; leaving the grid destroys them. No edge wrapping. Use wider arithmetic intermediates and saturate to −32768…32767. Define `mod(x,n) = x - n*floor(x/n)` for positive n, including negative x.
 
-An operator has authored settings and separate runtime state. Mounting orientation is N/E/S/W (0/1/2/3); default E. Data enters from behind the mounting and normally leaves in its direction. The front-facing side discards incoming pulses. Both perpendicular sides consume pulses as live parameter values on SOURCE, TURN, ADD, MULT, MOD, COUNT, EVERY and RANDOM. FORK and OUTPUT have no value inputs and discard side arrivals. Empty cells pass pulses from every direction. TURN's mounting fixes its inputs, while its live heading determines its output; X rotates both mounting and heading. FORK sends a second output to its selected branch. Value arrivals are resolved before data, in N/E/S/W order so the last simultaneous value wins. Modulation never changes mounting or the authored parameter. SOURCE discards data arrivals; EVERY destroys non-passing hits. The icon flashes accent when a value pulse is consumed. See the [glossary](../GLOSSARY.md) for terms.
+An operator has authored settings and separate runtime state. Mounting orientation is N/E/S/W (0/1/2/3); default E. Data enters from behind the mounting and normally leaves in its direction. The front-facing side discards incoming pulses. Both perpendicular sides consume pulses as live parameter values on SOURCE, ADD, MULT, MOD, COUNT, EVERY, RANDOM, CHANCE and DELAY; GATE has one value input, the side opposite its branch. FORK has no value inputs and discards side arrivals. Two operators break the rear-inlet rule. TURN's arrow is its mounting and its only output; the other three sides are all data inputs, and when several arrive in one tick the last in N/E/S/W order wins. OUTPUT has no mounting: data enters from every side, and its PULSE option either passes each pulse on in its own heading (PASS, default) or absorbs it (KEEP); X does not rotate it. Empty cells pass pulses from every direction. FORK sends a second output to its selected branch; GATE sends a pulse forward when its value is at least the threshold, otherwise to its branch. Value arrivals are resolved before data, in N/E/S/W order so the last simultaneous value wins. Modulation never changes mounting or the authored parameter. SOURCE discards data arrivals; EVERY destroys non-passing hits. The icon flashes accent when a value pulse is consumed. See the [glossary](../GLOSSARY.md) for terms.
 
 | Glyph | Operator | Data behavior | Primary parameter (default) |
 |---|---|---|---|
 | S | SOURCE | Discard incoming data; emit value 0 in mounting direction when `tick % period == 0` | Period 1–64 (4) |
-| > | TURN | Redirect to absolute runtime heading | Heading 0–3 (E) |
+| > | TURN | Send data from any side but the arrow out through the arrow | None; the arrow is the mounting |
 | Y | FORK | Duplicate forward and to the right of mounting, or left if branch mode is L | Branch R/L (R), manual only |
 | + | ADD | Add parameter to input | −127…127 (1) |
 | * | MULT | Multiply input by parameter | −16…16 (2) |
@@ -52,11 +52,14 @@ An operator has authored settings and separate runtime state. Mounting orientati
 | # | COUNT | Replace input with counter, then increment; wrap at the live limit | Limit 1–128 (128); counter starts 0 |
 | / | EVERY | Pass unchanged on Nth, 2Nth, etc. hit | N 1–64 (4) |
 | R | RANDOM | Replace input with uniform integer in [0,N−1] | N 1–128 (4) |
-| O | OUTPUT | Request MIDI note and pass input unchanged | Channel 1–16 (1), manual only |
+| O | OUTPUT | Request MIDI note; pass input on in its own heading, or keep it | Channel 1–16 (1), manual only; PULSE PASS/KEEP (PASS) |
+| = | GATE | Forward if value ≥ threshold, else to the right of mounting, or left if ELSE is L | Threshold 0–128 (4); ELSE R/L (R), manual only |
+| ? | CHANCE | Pass unchanged with probability N% (one PRNG draw per hit) | N 0–100 (50) |
+| ~ | DELAY | Hold N ticks, then emit forward; first in, first out, at most one release per tick | Ticks 1–16 (2) |
 
-SOURCE, TURN, ADD, MULT, MOD, COUNT, EVERY and RANDOM are modulatable. Control input v maps to `min + mod(v-min,max-min+1)` (in-range values remain unchanged; zero wraps to the maximum for positive-only ranges, so a raw SOURCE pulse sets e.g. period 64; the inspector shows the resulting value). Manual edits clamp. COUNT keeps its counter within the live limit; arithmetic saturates; use MOD for periodic arithmetic. EVERY has a hit counter initially 0; increment before testing divisibility; retain count when N changes (use unsigned 64-bit count). SOURCE uses global phase, including the tick on which a new period takes effect. Tick 0 emits immediately when playing starts.
+SOURCE, ADD, MULT, MOD, COUNT, EVERY, RANDOM, GATE, CHANCE and DELAY are modulatable. Control input v maps to `min + mod(v-min,max-min+1)` (in-range values remain unchanged; zero wraps to the maximum for positive-only ranges, so a raw SOURCE pulse sets e.g. period 64; the inspector shows the resulting value). Manual edits clamp. COUNT keeps its counter within the live limit; arithmetic saturates; use MOD for periodic arithmetic. EVERY has a hit counter initially 0; increment before testing divisibility; retain count when N changes (use unsigned 64-bit count). SOURCE uses global phase, including the tick on which a new period takes effect. Tick 0 emits immediately when playing starts. DELAY releases before accepting, so it holds at most 16 pulses; a pulse is due `param` ticks after arrival, or one tick after the previous held pulse if that is later. Held pulses are pulses: panic clears them. Saves are `format_version` 2, which adds each cell's `option`; version 1 files load with TURN's old heading as its mounting.
 
-**Intentional POC constraint:** cardinal-only closed feedback paths have even lengths, so 5-, 7- or 9-step feedback loops are impossible. Odd source periods remain available. Whether to add a one-tick DELAY operator is an explicit M1 listening decision, recorded in the decision record; do not add it outside that decision.
+**Odd loops:** cardinal-only closed paths have even lengths. DELAY, added after the M1 listening decision, makes 5-, 7- or 9-step feedback loops possible.
 
 ### Deterministic tick contract
 
@@ -95,10 +98,10 @@ The layout, type sizes and themes were established by [ADR 0001](adr/0001-gamepa
 | D-pad | Cursor/menu navigation; repeat on hold |
 | Hold Y | Replace operator icons with centered live values and show every operator's route; TURN keeps its arrow |
 | Hold Y + D-pad | Keep values visible and jump the cursor to the next beat line (every 4 cells) |
-| A | Empty cell: operator popup (last used preselected; A places). Occupied cell: edit dialog with MOVE preselected, then value, octave, change type |
+| A | Empty cell: operator popup (last used preselected; A places). Occupied cell: edit dialog with MOVE preselected, then value, octave (OUTPUT), PULSE (OUTPUT) or ELSE (GATE), change type |
 | B | Occupied cell: ERASE confirmation menu. Back in every popup, dialog and mode |
-| X | Rotate clockwise (TURN rotates its mounting and heading; FORK branch is edited with L1/R1) |
-| L1/R1 | Primary value −/+; repeat after 350 ms, ×5 steps after 1 s (TURN always ±1) |
+| X | Rotate clockwise (OUTPUT has no direction; FORK branch is edited with L1/R1) |
+| L1/R1 | Primary value −/+; repeat after 350 ms, ×5 steps after 1 s (TURN has none) |
 | L2 | Undo (one level) |
 | R2 | Aim mode: each D-pad press injects a value-0 pulse that way while playing; B/R2 leave |
 | Right button / START | Play/pause; pause silences notes but keeps the current tick and pulses |
@@ -138,7 +141,8 @@ M0 and M1 may proceed in parallel while awaiting physical results; no claim of B
 
 - **Pulse:** SOURCE → OUTPUT. Period and path distance predict note timing.
 - **Melody:** SOURCE → COUNT → MOD 7 → OUTPUT; verify ascending scale, repeat and negative degree mapping.
-- **Self-modulation:** forked source branch → EVERY 4 → RANDOM 4 → TURN side value input; a second SOURCE feeds TURN's rear data input. Verify fourth-hit behavior, delayed value arrival and routing changes while playing. Use fixed seed and non-conflicting geometry; all four routes may be used, including silent routes.
+- **Self-modulation:** SOURCE → COUNT 8 → GATE 4 data input; a slow SOURCE → RANDOM 8 feeds GATE's value input, so the threshold moves. High counts play on the forward OUTPUT, low counts branch through ADD 2 to a second OUTPUT. Verify delayed value arrival and both routes playing.
+- **Echo:** SOURCE → RANDOM 7 → FORK; the branch runs DELAY 3 → CHANCE 70 → ADD 4 → OUTPUT (KEEP). Verify the dry route plays every hit and the echo about 70% of them.
 - **Feedback:** rectangular closed path with TURN corners, ADD +1, MOD 7 and pass-through OUTPUT. Inject one pulse, no SOURCE in loop; verify uninterrupted, repeating pitch sequence and known even loop period for at least 120 laps.
 - **Jam:** owner starts from starter world and modifies a melodic and a rhythmic branch, injects a pulse, moves/undoes an operator and uses panic without leaving the grid. Record five minutes on desktop in M1 and on Brick in M2; note musical variety, control predictability and time spent navigating. Owner must want to keep some musical material; if not, revise rules before adding features.
 

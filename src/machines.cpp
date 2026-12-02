@@ -3,13 +3,13 @@
 namespace spore {
 namespace {
 
-// Rectangular feedback loop: each TURN receives from behind its mounting and
-// redirects the pulse around the next corner.
+// Rectangular feedback loop: each TURN sends whatever reaches it around the
+// next corner.
 void loop(World& w, int x0, int y0, int x1, int y1) {
-    w.set(x0, y0, Op::Turn, N, E);
-    w.set(x1, y0, Op::Turn, E, S);
-    w.set(x1, y1, Op::Turn, S, W);
-    w.set(x0, y1, Op::Turn, W, N);
+    w.set(x0, y0, Op::Turn, E);
+    w.set(x1, y0, Op::Turn, S);
+    w.set(x1, y1, Op::Turn, W);
+    w.set(x0, y1, Op::Turn, N);
 }
 
 Machine pulse() {
@@ -32,21 +32,35 @@ Machine melody() {
 
 Machine selfmod() {
     Machine m{"selfmod",
-              "A branch drives TURN's side value inputs; a second SOURCE supplies its data. TURN chooses a note route.",
+              "COUNT 8 into a GATE; a slow RANDOM moves the GATE threshold through its side value input. "
+              "High counts play E, low counts branch S through ADD 2.",
               World{}};
     World& w = m.world;
     w.set(1, 6, Op::Source, E, 2);
-    w.set(3, 6, Op::Fork, E, 1);   // branch L: north
-    w.set(3, 5, Op::Every, N, 4);
-    w.set(3, 4, Op::Random, N, 4);
-    w.set(3, 3, Op::Turn, N, E);
-    w.set(6, 3, Op::Fork, E, 0);   // branch R: south, into TURN's side input
-    w.set(4, 6, Op::Source, E, 2); // independent data stream
-    w.set(6, 6, Op::Turn, E, E);
-    w.set(8, 6, Op::Output, E, 1); // E route
-    w.set(6, 8, Op::Add, S, 2);
-    w.set(6, 9, Op::Output, S, 1);
-    m.cx = 6, m.cy = 6;
+    w.set(3, 6, Op::Count, E, 8);
+    w.set(5, 6, Op::Gate, E, 4);   // branch R: south; value input from the north
+    w.set(8, 6, Op::Output, E, 1); // high route
+    w.set(5, 8, Op::Add, S, 2);
+    w.set(5, 10, Op::Output, S, 1); // low route
+    w.set(5, 1, Op::Source, S, 8);
+    w.set(5, 3, Op::Random, S, 8); // new threshold 1-8 every 8 ticks
+    m.cx = 5, m.cy = 6;
+    return m;
+}
+
+Machine echo() {
+    Machine m{"echo",
+              "RANDOM notes forked into a DELAY 3 echo, a fifth higher, which plays 70% of the time.", World{}};
+    World& w = m.world;
+    w.set(1, 4, Op::Source, E, 4);
+    w.set(3, 4, Op::Random, E, 7);
+    w.set(5, 4, Op::Fork, E, 0);   // branch R: south
+    w.set(8, 4, Op::Output, E, 1); // dry
+    w.set(5, 6, Op::Delay, S, 3);
+    w.set(5, 7, Op::Chance, S, 70);
+    w.set(5, 8, Op::Add, S, 4);
+    w.set(5, 10, Op::Output, S, 1, 4, 1); // wet, keeps the pulse
+    m.cx = 5, m.cy = 6;
     return m;
 }
 
@@ -87,7 +101,7 @@ Machine starter() {
 
 } // namespace
 
-std::vector<Machine> machines() { return {starter(), pulse(), melody(), selfmod(), feedback()}; }
+std::vector<Machine> machines() { return {starter(), pulse(), melody(), selfmod(), echo(), feedback()}; }
 
 const Machine* find_machine(const std::vector<Machine>& all, const std::string& name) {
     for (const Machine& m : all)

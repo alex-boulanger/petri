@@ -4,6 +4,7 @@
 // growth beyond the grid size: identical inputs give identical outputs on
 // host and Brick.
 
+#include <array>
 #include <climits>
 #include <cstdint>
 #include <string>
@@ -16,14 +17,14 @@ inline int opposite(int d) { return (d + 2) & 3; }
 inline int right_of(int d) { return (d + 1) & 3; }
 inline int left_of(int d) { return (d + 3) & 3; }
 
-enum class Op : uint8_t { Empty, Source, Turn, Fork, Add, Mult, Mod, Count, Every, Random, Output };
-constexpr int kOpCount = 11;
+enum class Op : uint8_t { Empty, Source, Turn, Fork, Add, Mult, Mod, Count, Every, Random, Output, Gate, Chance, Delay };
+constexpr int kOpCount = 14;
 
 struct OpInfo {
     char glyph;
     const char* name;
     bool has_param;   // L1/R1 editable primary parameter
-    bool modulatable; // both perpendicular sides accept a live value
+    bool modulatable; // a perpendicular side accepts a live value (GATE: only the non-branch side)
     int min, max, def;
 };
 const OpInfo& info(Op op);
@@ -39,11 +40,17 @@ int pitch(int32_t degree, int root, Scale scale, int octave);
 
 struct Cell {
     Op op = Op::Empty;
-    uint8_t mount = E;  // data heading through the operator; TURN's input axis
-    int32_t param = 0;  // primary parameter (TURN heading, FORK 0=R 1=L, OUTPUT channel 1-16)
+    uint8_t mount = E;  // output heading; data enters from behind (TURN: any side but the front)
+    int32_t param = 0;  // primary parameter (FORK 0=R 1=L, OUTPUT channel 1-16, GATE threshold)
     uint8_t octave = 4; // OUTPUT only, 2-6
+    uint8_t option = 0; // OUTPUT 0=PASS 1=KEEP; GATE branch 0=R 1=L
 };
 Cell make_cell(Op op);
+
+// Ports. `from` is the side a pulse enters through (opposite its heading).
+bool data_port(const Cell& c, int from);
+bool value_port(const Cell& c, int from);
+int branch_heading(const Cell& c); // FORK and GATE: the heading of the side output
 
 struct World {
     int width = 16, height = 12;
@@ -59,7 +66,7 @@ struct World {
     bool in(int x, int y) const { return x >= 0 && y >= 0 && x < width && y < height; }
     Cell& at(int x, int y) { return cells[static_cast<size_t>(y * width + x)]; }
     const Cell& at(int x, int y) const { return cells[static_cast<size_t>(y * width + x)]; }
-    void set(int x, int y, Op op, int mount = E, int param = INT32_MIN, int octave = 4);
+    void set(int x, int y, Op op, int mount = E, int param = INT32_MIN, int octave = 4, int option = 0);
 };
 
 struct Runtime {
@@ -69,6 +76,13 @@ struct Runtime {
     bool has_input = false;
     int16_t last_input = 0;
     uint64_t control_tick = UINT64_MAX; // last tick a control arrival was consumed
+    // DELAY: pulses held in arrival order, released one per tick at most.
+    struct Held {
+        uint64_t due;
+        int16_t value;
+    };
+    std::array<Held, 16> held{};
+    uint8_t held_first = 0, held_count = 0;
     // Display only (not part of the trace hash): last tick this operator handled
     // a data pulse or fired (SOURCE), and the last pitch an OUTPUT requested.
     uint64_t active_tick = UINT64_MAX;
@@ -87,7 +101,7 @@ struct Note {
 };
 
 struct Edit {
-    enum Kind : uint8_t { Place, Erase, Rotate, Param, Octave, Move, Restore, Inject } kind;
+    enum Kind : uint8_t { Place, Erase, Rotate, Param, Octave, Move, Restore, Inject, Option } kind;
     int16_t x = 0, y = 0, x2 = 0, y2 = 0;
     int32_t value = 0; // Param/Octave delta; Inject heading
     Op op = Op::Empty; // Place

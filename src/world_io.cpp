@@ -136,7 +136,7 @@ bool get_str(const Json& o, const char* key, std::string& out, std::string& err)
 
 std::string world_to_json(const World& w) {
     std::string s;
-    char b[160];
+    char b[192];
     std::snprintf(b, sizeof(b),
                   "{\n  \"format_version\": %d,\n  \"width\": %d,\n  \"height\": %d,\n  \"bpm\": %d,\n  \"gate\": %d,\n"
                   "  \"root\": %d,\n  \"scale\": \"%s\",\n  \"seed\": %u,\n  \"cells\": [",
@@ -147,8 +147,8 @@ std::string world_to_json(const World& w) {
         for (int x = 0; x < w.width; ++x) {
             const Cell& c = w.at(x, y);
             if (c.op == Op::Empty) continue;
-            std::snprintf(b, sizeof(b), "%s\n    {\"x\": %d, \"y\": %d, \"op\": \"%s\", \"mount\": \"%c\", \"param\": %d, \"octave\": %d}",
-                          first ? "" : ",", x, y, info(c.op).name, kDirName[c.mount & 3], c.param, c.octave);
+            std::snprintf(b, sizeof(b), "%s\n    {\"x\": %d, \"y\": %d, \"op\": \"%s\", \"mount\": \"%c\", \"param\": %d, \"octave\": %d, \"option\": %d}",
+                          first ? "" : ",", x, y, info(c.op).name, kDirName[c.mount & 3], c.param, c.octave, c.option);
             s += b;
             first = false;
         }
@@ -165,7 +165,7 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
     }
     long long version, width, height, bpm, gate, rootnote, seed;
     if (!get_int(root, "format_version", 0, 1000, version, err)) return false;
-    if (version != kWorldFormatVersion) {
+    if (version != 1 && version != kWorldFormatVersion) {
         err = "unsupported format_version " + std::to_string(version);
         return false;
     }
@@ -203,11 +203,12 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
             err = where + "not an object";
             return false;
         }
-        long long x, y, param, octave;
+        long long x, y, param, octave, option = 0;
         std::string op_str, mount_str;
         if (!get_int(c, "x", 0, width - 1, x, err) || !get_int(c, "y", 0, height - 1, y, err) ||
             !get_str(c, "op", op_str, err) || !get_str(c, "mount", mount_str, err) ||
-            !get_int(c, "param", -100000, 100000, param, err) || !get_int(c, "octave", 2, 6, octave, err)) {
+            !get_int(c, "param", -100000, 100000, param, err) || !get_int(c, "octave", 2, 6, octave, err) ||
+            (version >= 2 && !get_int(c, "option", 0, 1, option, err))) {
             err = where + err;
             return false;
         }
@@ -223,8 +224,17 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
             err = where + "bad mount \"" + mount_str + "\"";
             return false;
         }
+        int mount = static_cast<int>(d - "NESW");
         const OpInfo& in = info(op);
         if (op == Op::Count && param == 0) param = in.def; // pre-limit COUNT patches
+        if (version == 1 && op == Op::Turn) {             // its heading becomes its mounting
+            if (param < 0 || param > 3) {
+                err = where + "TURN heading " + std::to_string(param) + " out of range";
+                return false;
+            }
+            mount = static_cast<int>(param);
+            param = 0;
+        }
         if (param < in.min || param > in.max) {
             err = where + "param " + std::to_string(param) + " out of range for " + in.name;
             return false;
@@ -235,9 +245,10 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
             return false;
         }
         cell.op = op;
-        cell.mount = static_cast<uint8_t>(d - "NESW");
+        cell.mount = static_cast<uint8_t>(mount);
         cell.param = static_cast<int32_t>(param);
         cell.octave = static_cast<uint8_t>(octave);
+        cell.option = static_cast<uint8_t>(option);
     }
     out = std::move(w);
     return true;

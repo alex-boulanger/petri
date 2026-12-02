@@ -53,11 +53,11 @@ On the grid, with nothing open:
 | Button | Empty cell | Occupied cell |
 |---|---|---|
 | D-pad | Move the cursor (repeats on hold) | same |
-| **A** | **Operator popup**, opening on the last operator used. A places it, so placing the same operator again is A, A. | **Edit dialog:** value, octave (OUTPUT), change type |
+| **A** | **Operator popup**, opening on the last operator used. A places it, so placing the same operator again is A, A. | **Edit dialog:** value, octave and PULSE (OUTPUT), ELSE (GATE), change type |
 | **B** | — | **Action popup:** **MOVE** (preselected) and **ERASE**. Moving is B, A; erasing is B, ↓, A. |
 | **X** | — | Rotate **clockwise** |
 | **Y** (hold) + D-pad | Jump the cursor **4 cells** (one beat, see below) | same |
-| L1 / R1 | — | Primary value −/+. Repeats after 350 ms and goes ×5 after 1 s; TURN always steps by 1. A large toast shows the value. |
+| L1 / R1 | — | Primary value −/+. Repeats after 350 ms and goes ×5 after 1 s; TURN has no value. A large toast shows the value. |
 | L2 | Undo (one level) | same |
 | R2 | **Aim mode** while playing | same |
 | START | Play/stop. Stopping silences all notes. | same |
@@ -66,9 +66,9 @@ On the grid, with nothing open:
 
 Rotation details:
 - X is the only rotate button. Any direction is at most 3 presses away.
-- TURN turns its mounting and heading together.
-- On FORK, X flips the branch between R and L.
-- COUNT and OUTPUT don't rotate; the toast says so.
+- TURN turns its arrow, which is both its mounting and its output.
+- FORK and GATE turn with their branch; the branch side (R/L) is a setting.
+- OUTPUT doesn't rotate, since it takes data from every side; the toast says so.
 
 Modes:
 - **Move:** the D-pad moves the ghost, A drops (only on an empty cell; dropping on the source cancels), B cancels.
@@ -82,9 +82,9 @@ Removed since rev 1: B as one-press erase, Y as the picker, the Rotate/Move/Dele
 
 | Surface | Opens with | Size and position | Content |
 |---|---|---|---|
-| **Operator popup** | A on an empty cell | 5×2 grid of 64 px icon tiles plus the selected name (×4); beside the cursor | The 10 operators |
+| **Operator popup** | A on an empty cell | 5×3 grid of 64 px icon tiles plus the selected name (×4); beside the cursor | The 13 operators: routing and time, then values, then thinning and sound |
 | **Action popup** | B on an occupied cell | 2 rows of 64 px; beside the cursor | MOVE, ERASE |
-| **Edit dialog** | A on an occupied cell | Beside the cursor, or centred if it doesn't fit | Type and ports; value; octave (OUTPUT); change type, which opens the operator popup |
+| **Edit dialog** | A on an occupied cell | Beside the cursor, or centred if it doesn't fit | Type and ports; value; octave and PULSE PASS/KEEP (OUTPUT); ELSE R/L (GATE); change type, which opens the operator popup |
 | **Main menu** | MENU | Centred | Tempo, gate, root, scale, theme (PAPER / SUN / NIGHT / VOLT), load, reset, panic, controls, exit |
 | **Info strip** | SELECT | Two lines, 96 px, at the bottom or top | Play state, BPM, key, gate, MIDI status, drops; then the cursor cell's authored and live values |
 | **Toast** | automatic | One line | Confirmation of the last action, for 1.5 s |
@@ -104,7 +104,7 @@ There's one bitmap font, 5×7, drawn at integer scales with nearest-neighbor. Ph
 | Body | ×4 | 28 px | ~1.8 mm | Rows, toasts, info strip. **Minimum for any sentence.** |
 | Cell | ×3 | 21 px | ~1.3 mm | Numbers inside cells, and 3-character pulse values |
 
-Operator glyphs are 12×12 icons drawn at ×4 (48 px, centered in the 64 px cell and popup tile), on the same 4 px grid as the font and dither, with a 2-pixel (8 px) stroke. Symbols stay upright; TURN points to its heading, FORK turns with its mounting and mirrors for its branch.
+Operator glyphs are 12×12 icons drawn at ×4 (48 px, centered in the 64 px cell and popup tile), on the same 4 px grid as the font and dither, with a 2-pixel (8 px) stroke. Symbols stay upright; TURN points to its output, FORK and GATE turn with their mounting and mirror for an L branch. GATE is a switch lever, CHANCE a question mark, DELAY an hourglass; OUTPUT in KEEP mode stands the note on a floor bar.
 
 ### 6. Pulses and activity (rev 2, revised after device runs)
 
@@ -185,7 +185,7 @@ Measured (PAPER, SUN, NIGHT, VOLT): `f_high`/`background` is 15.8, 21.0, 16.8 an
 
 Shape still carries meaning; colour only reinforces it:
 - Output is a dotted route, shown for the cursor's operator (every operator while Y is held). It ends in a plug in the gap before the target: solid for data, split for a value input. A route that feeds nothing is dimmer and has no plug. Route marks stay in empty cells and icon margins, never on an icon.
-- TURN's icon is its live heading.
+- TURN's icon is its output; it keeps it while Y is held.
 - A pulse's direction shows from its trail.
 
 ### Mock (PAPER, a pulse heading east, OUTPUT playing)

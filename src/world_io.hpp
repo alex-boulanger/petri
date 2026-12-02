@@ -11,7 +11,7 @@
 
 namespace spore {
 
-constexpr int kWorldFormatVersion = 1;
+constexpr int kWorldFormatVersion = 2; // 1: TURN stored its heading in param
 
 std::string world_to_json(const World& w);
 // On failure returns false, sets err and leaves `out` untouched.

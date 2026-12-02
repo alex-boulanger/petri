@@ -8,7 +8,7 @@ Gamepad-native spatial dataflow MIDI instrument for the TrimUI Brick / NextUI. O
 
 Grey cells are pulses carrying their value, with a tapered dithered trail behind them. Black or white icons are operators, and an OUTPUT shows the note it just played in the accent colour. Earlier screen decisions are recorded in [ADR 0001](docs/adr/0001-gamepad-ui.md); current controls are below.
 
-**Current stage: M1 (audible mechanics).** Headless engine, all ten operators, MIDI scheduler, real desktop MIDI, a terminal keyboard harness, and the on-device gamepad screen. Your patch is autosaved; named save slots (M2) aren't built yet. The earlier GEN-BRICK POC is retired; only its MIDI transport code and the Mac bridge carry over.
+**Current stage: M1 (audible mechanics).** Headless engine, all thirteen operators, MIDI scheduler, real desktop MIDI, a terminal keyboard harness, and the on-device gamepad screen. Your patch is autosaved; named save slots (M2) aren't built yet. The earlier GEN-BRICK POC is retired; only its MIDI transport code and the Mac bridge carry over.
 
 ## Build
 
@@ -113,8 +113,9 @@ In Live 12: **Settings → Link, Tempo & MIDI → Input: Spore → Track On**. T
 | Key                   | Action                                                                 |
 | --------------------- | ---------------------------------------------------------------------- |
 | arrows                | move cursor                                                            |
-| `s > y + * % # / r o` | place SOURCE, TURN, FORK, ADD, MULT, MOD, COUNT, EVERY, RANDOM, OUTPUT |
-| `x`                   | rotate mounting (TURN also rotates heading; FORK branch uses `[` / `]`) |
+| `s > y + * % # / r o = ? ~` | place SOURCE, TURN, FORK, ADD, MULT, MOD, COUNT, EVERY, RANDOM, OUTPUT, GATE, CHANCE, DELAY |
+| `x`                   | rotate mounting (not OUTPUT; FORK branch uses `[` / `]`) |
+| `k`                   | OUTPUT PASS/KEEP, GATE branch R/L                                       |
 | `[` `]` / `{` `}`     | primary parameter ±1 / ±10                                             |
 | `e` `E`               | OUTPUT octave                                                          |
 | `d`                   | erase                                                                  |
@@ -127,7 +128,7 @@ In Live 12: **Settings → Link, Tempo & MIDI → Input: Spore → Track On**. T
 | `b B` `v V` `n N` `c` | tempo, gate, root, scale                                               |
 | `q`                   | quit (sends all notes off)                                             |
 
-On the grid, each cell shows its glyph and direction. TURN's arrow is its live output heading; other arrows show mounting. Data enters from behind the mounting and normally leaves in its direction. A pulse from either perpendicular side sets a value on operators that accept one. The icon flashes magenta when it consumes such a pulse. Amber arrows are pulses, and `░` marks fading trails.
+On the grid, each cell shows its glyph and direction. Arrows show mounting, which is also the output. Data enters from behind the mounting; TURN takes it from any side but its arrow, and OUTPUT from every side. A pulse from either perpendicular side sets a value on operators that accept one. The icon flashes magenta when it consumes such a pulse. Amber arrows are pulses, and `░` marks fading trails.
 
 The feedback machine and the starter's bass loop stay silent until you inject: start playback, then press `i` → at the suggested cursor.
 
@@ -147,7 +148,7 @@ Install with `make ship` (see [Ship to the Brick](#ship-to-the-brick)), or for a
 | hold Y + D-pad | keep values visible and jump to the next beat line (every 4 cells)                                   |
 | A              | empty cell: operator popup (A again places the last one used); occupied cell: MOVE preselected, then edit value, octave, type |
 | B              | occupied cell: ERASE menu (B, A deletes); back out of anything                                         |
-| X              | rotate (TURN also turns its heading; FORK branch changes with L1/R1)                                  |
+| X              | rotate (OUTPUT has no direction; FORK branch changes with L1/R1)                                      |
 | L1 / R1        | value −/+ (hold to repeat; faster after 1 s)                                                           |
 | L2             | undo                                                                                                   |
 | R2             | aim mode while playing: each D-pad press injects a pulse that way; B or R2 to leave                    |
@@ -155,7 +156,7 @@ Install with `make ship` (see [Ship to the Brick](#ship-to-the-brick)), or for a
 | center (SELECT)| stop; silence notes, clear pulses and counters, restart at tick 0 next time                           |
 | left (MENU)    | menu: tempo, gate, root, scale, theme (PAPER / SUN / NIGHT / VOLT), info strip, load, panic, controls, exit   |
 
-A pulse fills its cell in the theme's signal hue with a centered value, sized like Y-revealed operator values. It steps once per tick. One 4 px dithered cell fades behind it, oriented along its travel direction. An OUTPUT turns the accent colour and shows the note it played when Y is released. There are no grid lines: a dot marks each cell and a cross every 4th. The cursor uses the palette accent. Operator icons fill their cells; holding Y temporarily replaces them with centered live values. Moving the cursor onto an operator shows its value in a bottom popin. With the cursor on an operator, a dotted route shows where its output goes, up to the first operator or the grid edge. A solid plug before the target means the pulse arrives as data, a split plug means it sets a value input; a dim route without a plug feeds nothing. TURN's arrow shows its live output. Large Play, Pause, Stop and title-case value popins appear at the bottom. A button with an unknown number shows `BUTTON n NOT MAPPED`; the mapping is in `joy_button` in `src/gui.cpp`.
+A pulse fills its cell in the theme's signal hue with a centered value, sized like Y-revealed operator values. It steps once per tick. One 4 px dithered cell fades behind it, oriented along its travel direction. An OUTPUT turns the accent colour and shows the note it played when Y is released. There are no grid lines: a dot marks each cell and a cross every 4th. The cursor uses the palette accent. Operator icons fill their cells; holding Y temporarily replaces them with centered live values. Moving the cursor onto an operator shows its value in a bottom popin. With the cursor on an operator, a dotted route shows where its output goes, up to the first operator or the grid edge. A solid plug before the target means the pulse arrives as data, a split plug means it sets a value input; a dim route without a plug feeds nothing. Large Play, Pause, Stop and title-case value popins appear at the bottom. A button with an unknown number shows `BUTTON n NOT MAPPED`; the mapping is in `joy_button` in `src/gui.cpp`.
 
 On the Mac, `make gui` opens the same screen (see [Try the Brick screen on the Mac](#try-the-brick-screen-on-the-mac)).
 

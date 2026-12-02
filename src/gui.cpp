@@ -69,8 +69,8 @@ constexpr int kPaletteCount = sizeof(kPalettes) / sizeof(kPalettes[0]);
 
 // ---- Icons: pixel art on the same 4 px grid as the font and the dither ----
 // Operators are 12x12 (48 px, centered in the 64 px cell), drawn with one
-// 2-pixel stroke weight. Symbols stay upright; TURN and FORK are drawn facing
-// N or E and rotated, FORK also mirrored for its L branch.
+// 2-pixel stroke weight. Symbols stay upright; TURN, FORK and GATE are drawn
+// facing N or E and rotated, FORK and GATE also mirrored for an L branch.
 constexpr int kIcon = 12;
 
 // Aim-mode arrow, 8x8 at x4: the TURN arrow at a smaller size.
@@ -102,6 +102,19 @@ const char* kIconFork = // data heading E, branch R (to the S)
     ".XXXXXX....."
     "..XXXX......"
     "...XX.......";
+const char* kIconGate = // data heading E, branch R (to the S): a switch lever
+    "............"
+    "........X..."
+    "........XX.."
+    "........XXX."
+    "XXXXXXXXXXXX"
+    "XXXXXXXXXXXX"
+    "....XX..XXX."
+    ".....XX.XX.."
+    "......XXX..."
+    ".......XX..."
+    "..XXXXXX...."
+    "...XXXXX....";
 const char* kIconSource =
     "....XXXX...."
     "..XXXXXXXX.."
@@ -206,6 +219,45 @@ const char* kIconOutput = // eighth note
     ".XXXXXXX...."
     ".XXXXXXX...."
     "..XXXXX.....";
+const char* kIconOutputKeep = // the note lands on a floor and stays
+    "......XX...."
+    "......XXX..."
+    "......XXXX.."
+    "......XX.XX."
+    "......XX..XX"
+    "......XX...."
+    "..XXXXXX...."
+    ".XXXXXXX...."
+    ".XXXXXXX...."
+    "..XXXXX....."
+    "............"
+    "XXXXXXXXXXXX";
+const char* kIconChance =
+    "...XXXXXX..."
+    "..XXXXXXXX.."
+    ".XXX....XXX."
+    ".XX......XX."
+    "........XXX."
+    "......XXXX.."
+    ".....XXXX..."
+    ".....XX....."
+    ".....XX....."
+    "............"
+    ".....XX....."
+    ".....XX.....";
+const char* kIconDelay = // hourglass
+    "XXXXXXXXXXXX"
+    "XXXXXXXXXXXX"
+    ".XX......XX."
+    "..XX....XX.."
+    "...XX..XX..."
+    "....XXXX...."
+    "....XXXX...."
+    "...XX..XX..."
+    "..XX.XX.XX.."
+    ".XXXXXXXXXX."
+    "XXXXXXXXXXXX"
+    "XXXXXXXXXXXX";
 
 // Pixel (r, c) of an n x n bitmap drawn facing `from`, turned clockwise to
 // face `dir`, optionally mirrored across its facing axis first.
@@ -264,14 +316,16 @@ public:
             for (int c = 0; c < n; ++c)
                 if (icon_px(bm, n, from, dir, mirror, r, c)) fill(x + c * scale, y + r * scale, scale, scale);
     }
-    // Operator icon centered in the 64 px box at (x, y).
-    void operator_icon(int x, int y, Op op, int dir, int branch = 0) {
+    // Operator icon centered in the 64 px box at (x, y). `variant` is the
+    // L branch for FORK and GATE, KEEP for OUTPUT (see icon_variant).
+    void operator_icon(int x, int y, Op op, int dir, int variant = 0) {
         x += (kCell - kIcon * 4) / 2;
         y += (kCell - kIcon * 4) / 2;
         const char* bm = nullptr;
         switch (op) {
         case Op::Turn: bitmap(x, y, kIconTurn, kIcon, 4, N, dir); return;
-        case Op::Fork: bitmap(x, y, kIconFork, kIcon, 4, E, dir, branch != 0); return;
+        case Op::Fork: bitmap(x, y, kIconFork, kIcon, 4, E, dir, variant != 0); return;
+        case Op::Gate: bitmap(x, y, kIconGate, kIcon, 4, E, dir, variant != 0); return;
         case Op::Source: bm = kIconSource; break;
         case Op::Add: bm = kIconAdd; break;
         case Op::Mult: bm = kIconMult; break;
@@ -279,13 +333,17 @@ public:
         case Op::Count: bm = kIconCount; break;
         case Op::Every: bm = kIconEvery; break;
         case Op::Random: bm = kIconRandom; break;
-        case Op::Output: bm = kIconOutput; break;
+        case Op::Output: bm = variant ? kIconOutputKeep : kIconOutput; break;
+        case Op::Chance: bm = kIconChance; break;
+        case Op::Delay: bm = kIconDelay; break;
         default: return;
         }
         bitmap(x, y, bm, kIcon, 4);
     }
     SDL_Renderer* r_;
 };
+
+int icon_variant(const Cell& c) { return c.op == Op::Fork ? c.param : c.option; }
 
 // ---- Virtual buttons ----
 enum Btn { A, B, X, Y, L1, R1, L2, R2, Start, Select, Menu, Up, Down, Left, Right, kBtnCount };
@@ -295,9 +353,12 @@ const char* kBtnName[kBtnCount] = {"A", "B", "X", "Y", "L1", "R1", "L2", "R2", "
 const char* kRoot[12] = {"C", "C#", "D", "EB", "E", "F", "F#", "G", "AB", "A", "BB", "B"};
 const char* kScaleShort[kScaleCount] = {"MAJ", "MIN", "MAJ5", "MIN5"};
 const char kDirName[4] = {'N', 'E', 'S', 'W'};
-const Op kPalette[] = {Op::Source, Op::Turn, Op::Fork, Op::Add, Op::Mult,
-                       Op::Mod,    Op::Count, Op::Every, Op::Random, Op::Output};
-constexpr int kPaletteSize = 10;
+// Popup rows: routing and time, values, then thinning and sound.
+const Op kPalette[] = {Op::Source, Op::Turn,  Op::Fork,   Op::Gate,  Op::Delay,
+                       Op::Add,    Op::Mult,  Op::Mod,    Op::Count, Op::Random,
+                       Op::Every,  Op::Chance, Op::Output};
+constexpr int kPaletteSize = 13;
+constexpr int kPaletteCols = 5, kPaletteRows = (kPaletteSize + kPaletteCols - 1) / kPaletteCols;
 
 std::string note_name(int p) { return std::string(kRoot[p % 12]) + std::to_string(p / 12 - 1); }
 // A pulse value as shown in its cell: at most 3 characters.
@@ -322,7 +383,7 @@ enum class Dialog { None, OpPopup, ActionPopup, Edit, MainMenu, Controls };
 enum class PickFor { Place, ChangeType };
 
 enum MenuRow { kTempo, kGate, kRoot_, kScale, kTheme, kInfo, kLoad, kPanic, kControls, kExit, kMenuRows };
-enum EditRow { kMove, kValue, kOctave, kType };
+enum EditRow { kMove, kValue, kOctave, kOption, kType };
 
 const char* kControlLines[] = {
     "D-PAD     MOVE CURSOR",    "Y HOLD    VALUES + ROUTES",      "Y+D-PAD   JUMP 4 CELLS",
@@ -812,12 +873,17 @@ private:
     }
 
     void op_popup_press(int b, bool repeat) {
-        const int col = pick_ % 5, row = pick_ / 5;
+        const int col = pick_ % kPaletteCols, row = pick_ / kPaletteCols;
+        const int len = std::min(kPaletteCols, kPaletteSize - row * kPaletteCols);
         switch (b) {
-        case Left: pick_ = row * 5 + (col + 4) % 5; break;
-        case Right: pick_ = row * 5 + (col + 1) % 5; break;
+        case Left: pick_ = row * kPaletteCols + (col + len - 1) % len; break;
+        case Right: pick_ = row * kPaletteCols + (col + 1) % len; break;
         case Up:
-        case Down: pick_ = (1 - row) * 5 + col; break;
+        case Down: {
+            const int r = (row + (b == Up ? kPaletteRows - 1 : 1)) % kPaletteRows;
+            pick_ = std::min(r * kPaletteCols + col, kPaletteSize - 1);
+            break;
+        }
         case B:
             if (!repeat) dialog_ = pick_for_ == PickFor::ChangeType ? Dialog::Edit : Dialog::None;
             break;
@@ -872,6 +938,7 @@ private:
         std::vector<EditRow> rows{kMove};
         if (info(cell().op).has_param) rows.push_back(kValue);
         if (cell().op == Op::Output) rows.push_back(kOctave);
+        if (cell().op == Op::Output || cell().op == Op::Gate) rows.push_back(kOption);
         rows.push_back(kType);
         return rows;
     }
@@ -901,6 +968,7 @@ private:
             if (b == Left || b == Right) group_ = false; // each D-pad step is its own undo
             if (row == kValue) param_step(delta, false);
             else if (row == kOctave) edit_here(Edit::Octave, delta > 0 ? 1 : -1);
+            else if (row == kOption && !repeat) edit_here(Edit::Option);
             return;
         case A:
             if (repeat) return;
@@ -909,7 +977,8 @@ private:
                 gx_ = cx_;
                 gy_ = cy_;
                 mode_ = Mode::Move;
-            } else if (row == kType) open_op_popup(PickFor::ChangeType);
+            } else if (row == kOption) edit_here(Edit::Option);
+            else if (row == kType) open_op_popup(PickFor::ChangeType);
             return;
         default: return;
         }
@@ -1073,6 +1142,10 @@ private:
 
     void rotate() {
         if (!occupied(cx_, cy_)) return;
+        if (cell().op == Op::Output) {
+            toast("OUTPUT HAS NO DIRECTION");
+            return;
+        }
         edit_here(Edit::Rotate);
     }
 
@@ -1083,7 +1156,6 @@ private:
             toast(std::string(info(op).name) + " HAS NO VALUE");
             return;
         }
-        if (op == Op::Turn) delta = delta > 0 ? 1 : -1; // heading wraps; no acceleration
         if (!group_) remember(cx_, cy_);                // one undo per press-and-hold
         group_ = true;
         Edit e{Edit::Param};
@@ -1274,14 +1346,12 @@ private:
         const bool note = now < note_until_[i], control = now < ctrl_until_[i];
         const Rgb fg = note ? t.b_inv : t.f_high;
         c.color(control ? t.b_inv : fg);
-        if (cl.op == Op::Turn) {
-            c.operator_icon(px, py, cl.op, r.param & 3);
-        } else if (values) {
+        if (values && cl.op != Op::Turn) {
             const std::string label = cell_label(cl, r);
             const int scale = value_scale(label.size());
             c.text_center(px + kCell / 2, py + (kCell - 7 * scale) / 2, label, scale);
         } else {
-            c.operator_icon(px, py, cl.op, cl.mount, cl.param);
+            c.operator_icon(px, py, cl.op, cl.mount, icon_variant(cl));
         }
     }
 
@@ -1300,9 +1370,9 @@ private:
         const World& w = v_.world;
         const Cell& cl = w.at(x, y);
         const int m = cl.mount;
-        int dirs[2] = {m, -1};
-        if (cl.op == Op::Turn) dirs[0] = v_.rt[static_cast<size_t>(y * w.width + x)].param & 3;
-        if (cl.op == Op::Fork) dirs[1] = cl.param == 0 ? right_of(m) : left_of(m);
+        // OUTPUT has no route of its own: a passed pulse keeps its heading.
+        int dirs[2] = {cl.op == Op::Output ? -1 : m, -1};
+        if (cl.op == Op::Fork || cl.op == Op::Gate) dirs[1] = branch_heading(cl);
         for (int d : dirs) {
             if (d < 0) continue;
             Route r{x + kDx[d], y + kDy[d], d, 0, Landing::Edge};
@@ -1317,11 +1387,11 @@ private:
         }
     }
 
-    // Mirrors Sim::step: data only from behind the mounting, values on the two
-    // perpendicular sides of modulatable operators; SOURCE discards data.
+    // Mirrors Sim::step through the same port rules; SOURCE discards data.
     static Landing landing(const Cell& target, int heading) {
-        if (heading == target.mount) return target.op == Op::Source ? Landing::Lost : Landing::Data;
-        if (heading != opposite(target.mount) && info(target.op).modulatable) return Landing::Value;
+        const int from = opposite(heading);
+        if (data_port(target, from)) return target.op == Op::Source ? Landing::Lost : Landing::Data;
+        if (value_port(target, from)) return Landing::Value;
         return Landing::Lost;
     }
 
@@ -1391,9 +1461,7 @@ private:
             if (!occupied(cx_, cy_)) {
                 c.color(t.f_low);
                 const Cell& picked = v_.world.at(gx_, gy_);
-                const int dir = picked.op == Op::Turn
-                    ? v_.rt[static_cast<size_t>(gy_ * v_.world.width + gx_)].param & 3 : picked.mount;
-                c.operator_icon(px, py, picked.op, dir, picked.param);
+                c.operator_icon(px, py, picked.op, picked.mount, icon_variant(picked));
             }
         }
         c.color(t.b_inv);
@@ -1445,17 +1513,23 @@ private:
         std::string s = cl.op == Op::Empty ? std::string("EMPTY  A PLACES ") + info(kPalette[current_]).name : in.name;
         switch (cl.op) {
         case Op::Empty: break;
-        case Op::Turn: std::snprintf(b, sizeof(b), " %c NOW %c", kDirName[cl.param & 3], kDirName[r.param & 3]); s += b; break;
+        case Op::Turn: s += std::string(" OUT ") + kDirName[cl.mount]; break;
         case Op::Fork: s += cl.param ? " LEFT" : " RIGHT"; break;
         case Op::Count: s += " " + std::to_string(r.counter) + " OF " + std::to_string(r.param); break;
-        case Op::Output: std::snprintf(b, sizeof(b), " CH%d OCT%d", cl.param, cl.octave); s += b; break;
+        case Op::Output:
+            std::snprintf(b, sizeof(b), " CH%d OCT%d %s", cl.param, cl.octave, cl.option ? "KEEP" : "PASS");
+            s += b;
+            break;
         default:
             s += " " + std::to_string(cl.param);
             if (r.param != cl.param) s += " NOW " + std::to_string(r.param);
         }
         if (cl.op == Op::Every) s += " HIT " + std::to_string(r.hits);
-        if (cl.op != Op::Empty && cl.op != Op::Source) s += std::string(" FROM ") + kDirName[opposite(cl.mount)];
-        if (in.modulatable) s += " SIDE VALUE";
+        if (cl.op == Op::Gate) s += cl.option ? " ELSE L" : " ELSE R";
+        if (cl.op == Op::Delay) s += " HOLD " + std::to_string(r.held_count);
+        if (cl.op != Op::Empty && cl.op != Op::Source && cl.op != Op::Turn && cl.op != Op::Output)
+            s += std::string(" FROM ") + kDirName[opposite(cl.mount)];
+        if (in.modulatable) s += cl.op == Op::Gate ? " SIDE VALUE" : " SIDE VALUES";
         if (r.has_input) {
             s += " IN " + std::to_string(r.last_input);
             if (cl.op == Op::Output) s += " " + note_name(pitch(r.last_input, v_.world.root, v_.world.scale, cl.octave));
@@ -1470,8 +1544,9 @@ private:
         for (size_t i = 1; i < name.size(); ++i)
             if (name[i] >= 'A' && name[i] <= 'Z') name[i] += 'a' - 'A';
         switch (cl.op) {
-        case Op::Turn: return name + " " + kDirName[r.param & 3];
+        case Op::Turn: return name + " " + kDirName[cl.mount];
         case Op::Output: return name + " " + std::to_string(cl.param);
+        case Op::Chance: return name + " " + std::to_string(r.param) + "%";
         default: return name + " " + std::to_string(r.param);
         }
     }
@@ -1541,9 +1616,9 @@ private:
     void draw_op_popup(Canvas& c) {
         const Palette& t = th();
         constexpr int tile = 72;
-        popup_box(c, 5 * tile + 16, 2 * tile + 16 + 56);
+        popup_box(c, kPaletteCols * tile + 16, kPaletteRows * tile + 16 + 56);
         for (int i = 0; i < kPaletteSize; ++i) {
-            const int tx = box_x_ + 8 + (i % 5) * tile, ty = box_y_ + 8 + (i / 5) * tile;
+            const int tx = box_x_ + 8 + (i % kPaletteCols) * tile, ty = box_y_ + 8 + (i / kPaletteCols) * tile;
             const bool sel = i == pick_;
             c.color(sel ? t.b_high : t.b_med);
             if (sel) c.rounded(tx + 2, ty + 2, tile - 4, tile - 4);
@@ -1552,7 +1627,7 @@ private:
             c.operator_icon(tx + 4, ty + 4, kPalette[i], E);
         }
         c.color(t.f_high);
-        c.text_center(box_x_ + box_w_ / 2, box_y_ + 2 * tile + 22, info(kPalette[pick_]).name, kBody);
+        c.text_center(box_x_ + box_w_ / 2, box_y_ + kPaletteRows * tile + 22, info(kPalette[pick_]).name, kBody);
     }
 
     void draw_action_popup(Canvas& c) {
@@ -1568,7 +1643,8 @@ private:
         popup_box(c, 480, 64 + n * kRow + 8);
         const Palette& t = th();
         std::string head = info(cl.op).name;
-        if (cl.op != Op::Source) head += std::string("  IN ") + kDirName[opposite(cl.mount)];
+        if (cl.op == Op::Turn) head += std::string("  OUT ") + kDirName[cl.mount];
+        else if (cl.op != Op::Source && cl.op != Op::Output) head += std::string("  IN ") + kDirName[opposite(cl.mount)];
         c.color(t.f_med);
         c.text(box_x_ + 24, box_y_ + 20, head, kBody);
         int y = box_y_ + 64;
@@ -1577,13 +1653,19 @@ private:
             switch (rows[static_cast<size_t>(i)]) {
             case kMove: row(c, y, sel, "MOVE", "", false); break;
             case kValue: {
-                const std::string v = cl.op == Op::Turn ? std::string(1, kDirName[r.param & 3])
-                                        : cl.op == Op::Fork ? (r.param ? "LEFT" : "RIGHT") : std::to_string(r.param);
-                row(c, y, sel, cl.op == Op::Turn ? "HEADING" : cl.op == Op::Output ? "CHANNEL"
-                                    : cl.op == Op::Fork ? "BRANCH" : cl.op == Op::Count ? "LIMIT" : "VALUE", v, true);
+                const std::string v = cl.op == Op::Fork ? (r.param ? "LEFT" : "RIGHT")
+                                    : cl.op == Op::Chance ? std::to_string(r.param) + "%" : std::to_string(r.param);
+                const char* label = cl.op == Op::Output ? "CHANNEL" : cl.op == Op::Fork ? "BRANCH"
+                                    : cl.op == Op::Count ? "LIMIT" : cl.op == Op::Gate ? "AT LEAST"
+                                    : cl.op == Op::Delay ? "TICKS" : cl.op == Op::Chance ? "CHANCE" : "VALUE";
+                row(c, y, sel, label, v, true);
                 break;
             }
             case kOctave: row(c, y, sel, "OCTAVE", std::to_string(cl.octave), true); break;
+            case kOption:
+                if (cl.op == Op::Output) row(c, y, sel, "PULSE", cl.option ? "KEEP" : "PASS", true);
+                else row(c, y, sel, "ELSE", cl.option ? "LEFT" : "RIGHT", true);
+                break;
             case kType: row(c, y, sel, "CHANGE TYPE", "", false); break;
             }
             y += kRow;

@@ -90,7 +90,9 @@ void test_math() {
     EQ(control_map(Op::Add, 5), 5);
     EQ(control_map(Op::Add, 200), -55);
     EQ(control_map(Op::Add, -128), 127);
-    EQ(control_map(Op::Turn, -1), W);
+    EQ(control_map(Op::Gate, 0), 0);
+    EQ(control_map(Op::Chance, 101), 0);
+    EQ(control_map(Op::Delay, 0), 16);
     EQ(control_map(Op::Mod, 0), 128);
     EQ(control_map(Op::Random, 4), 4);
 }
@@ -244,28 +246,15 @@ void test_ports_and_simultaneous_control() {
     EQ(prioritized.size(), 1u);
     if (!prioritized.empty()) EQ(prioritized[0].note.pitch, 65);
 
-    // TURN's input stays fixed by X while a side value changes its output.
-    World turn(3, 3);
-    turn.set(0, 1, Op::Source, E, 64);
-    turn.set(1, 0, Op::Source, S, 64);
-    turn.set(1, 1, Op::Turn, E, E);
-    Sim routed(turn);
-    routed.step();
-    routed.step();
-    EQ(routed.world().at(1, 1).mount, E);
-    EQ(routed.runtime(1, 1).param, N);
-    CHECK(pulse_at(routed, 1, 1, N));
-
     // X behaviour.
     World x(3, 1);
-    x.set(0, 0, Op::Turn, E, N);
+    x.set(0, 0, Op::Turn, N);
     x.set(1, 0, Op::Fork);
     x.set(2, 0, Op::Count);
     Sim e(x);
     CHECK(e.apply_now(at(Edit::Rotate, 0, 0)));
-    EQ(e.world().at(0, 0).mount, S);
-    EQ(e.world().at(0, 0).param, E);
-    EQ(e.runtime(0, 0).param, E);
+    EQ(e.world().at(0, 0).mount, E);
+    CHECK(!e.apply_now(at(Edit::Param, 0, 0, 1))); // TURN has no value
     CHECK(e.apply_now(at(Edit::Rotate, 1, 0)));
     EQ(e.world().at(1, 0).mount, S);
     EQ(e.world().at(1, 0).param, 0);
@@ -273,11 +262,164 @@ void test_ports_and_simultaneous_control() {
     EQ(e.world().at(1, 0).param, 1);
     CHECK(e.apply_now(at(Edit::Rotate, 2, 0)));
     EQ(e.world().at(2, 0).mount, S);
-    // TURN heading wraps on manual edit; other params clamp.
-    CHECK(e.apply_now(at(Edit::Param, 0, 0, -2)));
-    EQ(e.runtime(0, 0).param, W);
-    CHECK(e.apply_now(at(Edit::Param, 2, 0, 1)));
+    CHECK(e.apply_now(at(Edit::Param, 2, 0, 1))); // params clamp
     EQ(e.world().at(2, 0).param, 128);
+}
+
+void test_turn_ports() {
+    // Data from any side but the arrow; the last arrival in N/E/S/W order wins.
+    World w(5, 5);
+    w.set(0, 2, Op::Source, E, 64);
+    w.set(1, 2, Op::Add, E, 5); // arrives from W with 5
+    w.set(2, 0, Op::Source, S, 64);
+    w.set(2, 1, Op::Add, S, 7); // arrives from N with 7
+    w.set(2, 2, Op::Turn, E);
+    Sim sim(w);
+    run(sim, 3);
+    int out = 0;
+    for (const Pulse& p : sim.pulses())
+        if (p.x == 2 && p.y == 2) {
+            ++out;
+            EQ(p.heading, E);
+            EQ(p.value, 5);
+        }
+    EQ(out, 1);
+    EQ(sim.runtime(2, 2).control_tick, UINT64_MAX); // no value inputs
+    EQ(sim.runtime(2, 2).param, 0);
+
+    // A pulse entering through the arrow is dropped.
+    World front(3, 1);
+    front.set(0, 0, Op::Source, E, 64);
+    front.set(1, 0, Op::Turn, W);
+    Sim blocked(front);
+    run(blocked, 2);
+    CHECK(!pulse_at(blocked, 1, 0));
+
+    // A side arrival turns.
+    World side(3, 3);
+    side.set(1, 0, Op::Source, S, 64);
+    side.set(1, 1, Op::Turn, W);
+    Sim turned(side);
+    run(turned, 2);
+    CHECK(pulse_at(turned, 1, 1, W));
+}
+
+void test_output_ports() {
+    // Every side plays; PASS keeps each pulse's own heading.
+    World w(3, 3);
+    w.set(1, 0, Op::Source, S, 64);
+    w.set(0, 1, Op::Source, E, 64);
+    w.set(1, 1, Op::Output, E, 1);
+    Sim pass(w);
+    run(pass, 2);
+    CHECK(pulse_at(pass, 1, 1, S));
+    CHECK(pulse_at(pass, 1, 1, E));
+    EQ(pass.runtime(1, 1).active_tick, 1);
+    CHECK(!pass.apply_now(at(Edit::Rotate, 1, 1))); // no direction
+
+    // KEEP plays and absorbs.
+    CHECK(pass.apply_now(at(Edit::Option, 1, 1)));
+    EQ(pass.world().at(1, 1).option, 1);
+    Sim keep(pass.world());
+    const auto notes = run(keep, 2);
+    EQ(notes.size(), 1u); // both arrivals request C4 on ch 1: deduplicated
+    CHECK(!pulse_at(keep, 1, 1));
+    CHECK(!keep.apply_now(at(Edit::Option, 0, 1))); // SOURCE has no option
+}
+
+void test_gate() {
+    World w(6, 3);
+    w.set(0, 1, Op::Source, E, 1);
+    w.set(1, 1, Op::Count, E, 8);
+    w.set(2, 1, Op::Gate, E, 4); // else R: south
+    Sim sim(w);
+    int high = 0, low = 0;
+    for (int t = 0; t < 40; ++t) {
+        sim.step();
+        for (const Pulse& p : sim.pulses()) {
+            if (p.x != 2 || p.y != 1) continue;
+            if (p.heading == E) high += p.value >= 4;
+            else if (p.heading == S) low += p.value < 4;
+            else CHECK(false);
+        }
+    }
+    EQ(high, 18); // 38 values 0..7 reach the gate: 4 cycles + 0..5
+    EQ(low, 20);
+
+    // The value input is the side opposite the branch; the branch side is not one.
+    World v(5, 5);
+    v.set(0, 2, Op::Source, E, 64);
+    v.set(2, 0, Op::Source, S, 64); // N side: sets the threshold to 0
+    v.set(2, 4, Op::Source, N, 64); // S side, where the branch leaves: dropped
+    v.set(2, 2, Op::Gate, E, 4);
+    Sim mod(v);
+    run(mod, 3);
+    EQ(mod.runtime(2, 2).param, 0);
+    EQ(mod.world().at(2, 2).param, 4);
+    CHECK(pulse_at(mod, 2, 2, E)); // 0 >= 0: forward
+
+    v.at(2, 2).option = 1; // else L: north; the value input moves to the south
+    Sim left(v);
+    run(left, 3);
+    EQ(left.runtime(2, 2).param, 0);
+    CHECK(pulse_at(left, 2, 2, E));
+    v.at(2, 2).param = 9;
+    v.at(2, 4) = Cell{};
+    Sim branch(v);
+    run(branch, 3);
+    CHECK(pulse_at(branch, 2, 2, N));
+}
+
+void test_chance() {
+    auto passed = [](int percent) {
+        World w(3, 1);
+        w.set(0, 0, Op::Source, E, 1);
+        w.set(1, 0, Op::Chance, E, percent);
+        Sim sim(w);
+        int n = 0;
+        for (int t = 0; t < 1001; ++t) {
+            sim.step();
+            n += pulse_at(sim, 1, 0, E);
+        }
+        return n;
+    };
+    EQ(passed(0), 0);
+    EQ(passed(100), 1000);
+    const int half = passed(50);
+    CHECK(half > 430 && half < 570);
+    EQ(passed(50), half); // same seed, same draws
+}
+
+void test_delay() {
+    World w(3, 1);
+    w.set(0, 0, Op::Source, E, 64);
+    w.set(1, 0, Op::Delay, E, 3);
+    w.set(2, 0, Op::Output, E, 1);
+    Sim sim(w);
+    const auto notes = run(sim, 10);
+    EQ(notes.size(), 1u);
+    if (!notes.empty()) EQ(notes[0].tick, 5); // 2 without the delay
+
+    // A steady stream into DELAY 16 holds 16 pulses and drops none.
+    World full(3, 1);
+    full.set(0, 0, Op::Source, E, 1);
+    full.set(1, 0, Op::Delay, E, 16);
+    Sim held(full);
+    uint32_t dropped = 0;
+    for (int t = 0; t < 100; ++t) dropped += held.step().dropped_pulses;
+    EQ(held.runtime(1, 0).held_count, 16);
+    EQ(dropped, 0);
+
+    // Shortening the delay never releases two pulses in one tick.
+    CHECK(held.apply_now(at(Edit::Param, 1, 0, -15)));
+    for (int t = 0; t < 40; ++t) {
+        held.step();
+        int out = 0;
+        for (const Pulse& p : held.pulses()) out += p.x == 1;
+        CHECK(out <= 1);
+    }
+    held.panic();
+    EQ(held.runtime(1, 0).held_count, 0);
 }
 
 void test_arithmetic_bounds() {
@@ -412,32 +554,45 @@ void test_midi_dedup_and_cap() {
 
 void test_selfmod_machine() {
     Sim sim(machine("selfmod").world);
-    std::set<int> pitches, headings;
+    std::set<int> thresholds;
     uint64_t first_control = UINT64_MAX, second_control = UINT64_MAX;
     for (int i = 0; i < 400; ++i) {
-        const TickResult r = sim.step();
-        for (const Note& n : r.notes) pitches.insert(n.pitch);
-        const uint64_t c = sim.runtime(6, 6).control_tick;
+        sim.step();
+        const uint64_t c = sim.runtime(5, 6).control_tick;
         if (c != UINT64_MAX && first_control == UINT64_MAX) first_control = c;
         if (c != UINT64_MAX && c != first_control && second_control == UINT64_MAX) second_control = c;
-        headings.insert(sim.runtime(6, 6).param);
-        if (i == 4) EQ(r.notes.size(), 1u); // E route before any control arrives
+        thresholds.insert(sim.runtime(5, 6).param);
     }
-    EQ(first_control, 17); // 4th EVERY hit at tick 9, 8 cells to the control port
-    EQ(second_control, 25);
-    CHECK(pitches.count(60)); // E route
-    CHECK(pitches.count(63)); // S route via ADD 2
-    CHECK(headings.size() >= 3);
-    EQ(sim.runtime(3, 5).hits, 199);
+    EQ(first_control, 5); // RANDOM at tick 2, three cells to the value input
+    EQ(second_control, 13);
+    CHECK(thresholds.size() >= 5);
+    CHECK(sim.runtime(8, 6).active_tick != UINT64_MAX);  // high route played
+    CHECK(sim.runtime(5, 10).active_tick != UINT64_MAX); // low route played
+}
+
+void test_echo_machine() {
+    const Machine& m = machine("echo");
+    Sim sim(m.world);
+    int dry = 0, wet = 0;
+    for (int i = 0; i < 400; ++i) {
+        const uint64_t t = sim.tick();
+        sim.step();
+        dry += sim.runtime(8, 4).active_tick == t;
+        wet += sim.runtime(5, 10).active_tick == t;
+    }
+    EQ(dry, 99);
+    CHECK(wet > 55 && wet < 85); // 70% of 99
+    CHECK(!pulse_at(sim, 5, 10)); // KEEP
 }
 
 uint64_t replay_hash() {
     Sim sim(machine("selfmod").world);
     uint64_t h = 0xcbf29ce484222325ull;
     for (int t = 0; t < 5000; ++t) {
-        if (t == 100) sim.queue(at(Edit::Param, 3, 4, 3)); // RANDOM 4 -> 7
-        if (t == 900) sim.queue(at(Edit::Rotate, 6, 6));
-        if (t == 1500) sim.queue(inject(5, 5, E));
+        if (t == 100) sim.queue(at(Edit::Param, 5, 3, 3)); // RANDOM 8 -> 11
+        if (t == 900) sim.queue(at(Edit::Option, 5, 6));   // GATE else L
+        if (t == 1200) sim.queue(at(Edit::Rotate, 5, 6));
+        if (t == 1500) sim.queue(inject(4, 4, E));
         if (t == 2500) {
             Edit e = at(Edit::Move, 8, 6);
             e.x2 = 9;
@@ -454,7 +609,7 @@ void test_determinism() {
     CHECK(a == b);
     // Golden value: must match on host and Brick.
     std::printf("replay hash %016llx\n", static_cast<unsigned long long>(a));
-    CHECK(a == 0x5552f0f4412096daull);
+    CHECK(a == 0x60b2c8b863ea7dbdull);
 }
 
 void test_panic_and_reset() {
@@ -474,7 +629,7 @@ void test_panic_and_reset() {
     Sim sm(machine("selfmod").world);
     run(sm, 30);
     sm.reset();
-    EQ(sm.runtime(6, 6).param, E);
+    EQ(sm.runtime(5, 6).param, 4);
 }
 
 void test_move_and_undo_semantics() {
@@ -706,7 +861,9 @@ void test_world_io() {
         w.scale = Scale::MajorPenta;
         w.seed = 0xFFFFFFFFu;
         w.set(15, 11, Op::Output, W, 16, 6);
-        w.set(0, 0, Op::Turn, S, N);
+        w.set(0, 0, Op::Turn, S);
+        w.set(1, 0, Op::Gate, W, 9, 4, 1);
+        w.set(2, 0, Op::Output, E, 3, 4, 1);
         World back;
         std::string err;
         CHECK(world_from_json(world_to_json(w), back, err));
@@ -718,6 +875,9 @@ void test_world_io() {
         EQ(back.at(15, 11).param, 16);
         EQ(back.at(15, 11).octave, 6);
         EQ(back.at(0, 0).mount, S);
+        EQ(back.at(1, 0).option, 1);
+        EQ(back.at(2, 0).option, 1);
+        EQ(back.at(1, 0).param, 9);
         // A restored world replays exactly like the original.
         Sim a(w), b(back);
         uint64_t ha = 0, hb = 0;
@@ -726,6 +886,22 @@ void test_world_io() {
             hb = trace_hash(hb, b.step());
         }
         EQ(ha, hb);
+    }
+    {
+        // Version 1: TURN's heading becomes its mounting; no option field.
+        const std::string v1 = "{\"format_version\": 1, \"width\": 16, \"height\": 12, \"bpm\": 120, \"gate\": 50, "
+                               "\"root\": 0, \"scale\": \"MINOR\", \"seed\": 1, \"cells\": ["
+                               "{\"x\": 0, \"y\": 0, \"op\": \"TURN\", \"mount\": \"N\", \"param\": 1, \"octave\": 4},"
+                               "{\"x\": 1, \"y\": 0, \"op\": \"OUTPUT\", \"mount\": \"E\", \"param\": 2, \"octave\": 4}]}";
+        World old;
+        std::string err;
+        CHECK(world_from_json(v1, old, err));
+        EQ(old.at(0, 0).mount, E);
+        EQ(old.at(0, 0).param, 0);
+        EQ(old.at(1, 0).option, 0);
+        std::string bad = v1;
+        bad.replace(bad.find("\"param\": 1"), 11, "\"param\": 7");
+        CHECK(!world_from_json(bad, old, err));
     }
     // Rejections leave the destination untouched.
     const std::string good = world_to_json(machines()[1].world);
@@ -745,11 +921,13 @@ void test_world_io() {
     CHECK(rejects(""));
     CHECK(rejects("[]"));
     CHECK(rejects(good.substr(0, good.size() / 2)));         // truncated
-    CHECK(rejects(swap("\"format_version\": 1", "\"format_version\": 2")));
+    CHECK(rejects(swap("\"format_version\": 2", "\"format_version\": 3")));
     CHECK(rejects(swap("\"width\": 16", "\"width\": 20")));
     CHECK(rejects(swap("\"bpm\": 120", "\"bpm\": 999")));
     CHECK(rejects(swap("\"scale\": \"MINOR\"", "\"scale\": \"LYDIAN\"")));
-    CHECK(rejects(swap("\"op\": \"SOURCE\"", "\"op\": \"DELAY\"")));
+    CHECK(rejects(swap("\"op\": \"SOURCE\"", "\"op\": \"SPLAT\"")));
+    CHECK(rejects(swap("\"option\": 0", "\"option\": 2")));
+    CHECK(rejects(swap(", \"option\": 0", "")));
     CHECK(rejects(swap("\"mount\": \"E\"", "\"mount\": \"Q\"")));
     CHECK(rejects(swap("\"param\": 4", "\"param\": 65")));     // SOURCE period max 64
     CHECK(rejects(swap("\"octave\": 4", "\"octave\": 9")));
@@ -777,6 +955,11 @@ int main() {
     test_source_phase();
     test_every();
     test_ports_and_simultaneous_control();
+    test_turn_ports();
+    test_output_ports();
+    test_gate();
+    test_chance();
+    test_delay();
     test_arithmetic_bounds();
     test_prng();
     test_count_wrap();
@@ -784,6 +967,7 @@ int main() {
     test_feedback_machine();
     test_midi_dedup_and_cap();
     test_selfmod_machine();
+    test_echo_machine();
     test_determinism();
     test_panic_and_reset();
     test_move_and_undo_semantics();

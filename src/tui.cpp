@@ -224,9 +224,9 @@ private:
             }
         }
 
-        const char* glyphs = "s>t y+*%#/ro";
-        const Op ops[] = {Op::Source, Op::Turn, Op::Turn, Op::Empty, Op::Fork, Op::Add,
-                          Op::Mult,   Op::Mod,  Op::Count, Op::Every, Op::Random, Op::Output};
+        const char* glyphs = "s>t y+*%#/ro=?~";
+        const Op ops[] = {Op::Source, Op::Turn,  Op::Turn,   Op::Empty, Op::Fork,  Op::Add,  Op::Mult, Op::Mod,
+                          Op::Count,  Op::Every, Op::Random, Op::Output, Op::Gate, Op::Chance, Op::Delay};
         for (int i = 0; glyphs[i]; ++i) {
             if (k == glyphs[i] && ops[i] != Op::Empty) {
                 if (cell.op != Op::Empty) {
@@ -259,6 +259,11 @@ private:
             }
             remember({{cx_, cy_}}, true);
             edit(Edit::Param, k == '[' ? -1 : k == ']' ? 1 : k == '{' ? -10 : 10);
+            break;
+        case 'k':
+            if (cell.op != Op::Output && cell.op != Op::Gate) break;
+            remember({{cx_, cy_}});
+            edit(Edit::Option);
             break;
         case 'e': case 'E':
             if (cell.op != Op::Output) break;
@@ -349,9 +354,8 @@ private:
             s += " ";
             s += info(c.op).glyph;
         }
-        // TURN shows its live output; other operators show their mounting.
-        if (c.op == Op::Turn) s += std::string("\x1b[38;5;121m") + kArrow[r.param & 3];
-        else if (c.op != Op::Empty) s += std::string("\x1b[38;5;65m") + kArrow[c.mount];
+        // Operators show their output heading; OUTPUT has none.
+        if (c.op != Op::Empty && c.op != Op::Output) s += std::string("\x1b[38;5;65m") + kArrow[c.mount];
         else s += " ";
         // Pulse / fading trail.
         if (pulse_dir >= 0) s += std::string("\x1b[38;5;214m") + kArrow[pulse_dir];
@@ -374,16 +378,24 @@ private:
             std::snprintf(b, sizeof(b), " out %c", kDirName[c.mount]);
             s += b;
         } else if (c.op == Op::Turn) {
-            std::snprintf(b, sizeof(b), " data in %c", kDirName[opposite(c.mount)]);
+            std::snprintf(b, sizeof(b), " data from any side -> %c", kDirName[c.mount]);
             s += b;
+        } else if (c.op == Op::Output) {
+            s += c.option ? " data from any side, kept" : " data from any side, passed on";
         } else if (c.op != Op::Empty) {
             std::snprintf(b, sizeof(b), " data %c->%c", kDirName[opposite(c.mount)], kDirName[c.mount]);
             s += b;
         }
-        if (in.modulatable) s += "  value from either side";
+        if (in.modulatable)
+            s += c.op == Op::Gate ? std::string("  value from ") + kDirName[opposite(branch_heading(c))]
+                                  : std::string("  value from either side");
         switch (c.op) {
-        case Op::Turn: std::snprintf(b, sizeof(b), "  heading %c (live %c)", kDirName[c.param & 3], kDirName[r.param & 3]); s += b; break;
+        case Op::Turn: break;
         case Op::Fork: s += c.param ? "  branch L" : "  branch R"; break;
+        case Op::Gate:
+            std::snprintf(b, sizeof(b), "  >= %d (live %d) else %c", c.param, r.param, c.option ? 'L' : 'R');
+            s += b;
+            break;
         case Op::Count: std::snprintf(b, sizeof(b), "  counter %d", r.counter); s += b; break;
         case Op::Output: std::snprintf(b, sizeof(b), "  ch %d  oct %d", c.param, c.octave); s += b; break;
         case Op::Empty: break;
@@ -425,7 +437,7 @@ private:
         if (!player_.fault().empty()) out += "  \x1b[38;5;196m" + player_.fault() + "\x1b[0m";
         out += "\x1b[K\r\n" + inspector() + "\x1b[K\r\n";
         out += "\x1b[38;5;180m" + status_ + "\x1b[0m\x1b[K\r\n\r\n";
-        out += "\x1b[38;5;245marrows move   place: s > y + * % # / r o   x rotate   [ ] param  { } x10   e E octave\x1b[K\r\n";
+        out += "\x1b[38;5;245marrows move   place: s > y + * % # / r o = ? ~   x rotate   [ ] param  { } x10   e E octave   k keep/branch\x1b[K\r\n";
         out += "d erase   g move   u undo   i+arrow inject   space play/pause   ! PANIC   Z reset\x1b[K\r\n";
         out += "b B tempo   v V gate   n N root   c scale   q quit\x1b[0m\x1b[K\r\n\x1b[J";
         std::fwrite(out.data(), 1, out.size(), stdout);

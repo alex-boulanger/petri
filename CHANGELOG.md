@@ -4,15 +4,20 @@ Notable changes to Spore. The format follows [Keep a Changelog](https://keepacha
 
 ## Unreleased
 
+### Added
+
+- Three operators. GATE sends a pulse forward when its value is at least the threshold, otherwise to its R/L branch; the opposite side sets the threshold. CHANCE passes N% of pulses. DELAY holds pulses 1–16 ticks and makes odd-length loops possible. The operator popup grows to three rows, and the new `echo` reference machine uses DELAY and CHANCE.
+
 ### Changed
 
 - A on an occupied cell opens editing with MOVE selected; B opens an ERASE confirmation. X rotates every operator, and FORK's branch is edited as a parameter.
-- Operators accept data from behind their mounting. Operators with live parameters accept value pulses from either perpendicular side. Incoming pulses at the front are discarded. TURN keeps its data input fixed while its live output heading changes.
+- Operators accept data from behind their mounting. Operators with live parameters accept value pulses from either perpendicular side. Incoming pulses at the front are discarded.
 - Operators show where their output goes instead of an edge dash: with the cursor on an operator, a dotted route crosses empty cells to the first operator or the grid edge and ends in a plug before the target, solid for data and split for a value input. Routes that feed nothing (grid edge, a target's front, a side without value input, SOURCE's rear) are dimmer and have no plug. Holding Y shows every route. Route marks stay out of the icons. Added a shared [glossary](GLOSSARY.md).
 - Reworked the palettes after ORCA's theming: neutral operators, a vivid signal hue for pulses, trails and routes, and a contrasting accent for notes and attention. PAPER (vermilion/cobalt) and SUN (emerald/magenta) are light; NIGHT (mint/orange) and the new VOLT (pink/lime on indigo) are dark.
 - The grid shows larger icons without permanent operator values. Holding Y reveals centered live values, including during Y+D-pad jumps. COUNT now has an editable, modulatable wrap limit of 1–128; older COUNT saves migrate to the default limit.
 - The Brick's center button now stops and resets playback; the right button plays or pauses. The info strip toggle moved into MENU, replacing the redundant RESET WORLD row.
 - Redrew all operator icons as 12×12 pixel art on the same 4 px grid as the font and dither, with one 2-pixel stroke weight: SOURCE as an emitter ring, FORK as a forward arrow with a smaller branch arrow, EVERY as three held hits and a passing fourth, RANDOM as a die, OUTPUT as an eighth note. Symbols stay upright when rotated; TURN's arrow shows its heading and FORK turns with its mounting and mirrors for its L branch. The aim arrows use the same arrow shape.
+- TURN takes data from every side except its arrow and always sends it out through the arrow. It has no value or value inputs anymore; X turns the arrow. OUTPUT takes data from every side and has no direction; its new PULSE option passes each pulse on in its own heading (PASS, the default) or keeps it (KEEP, drawn with a floor bar). Saves move to format 2; older saves load, with TURN's heading becoming its arrow. The `selfmod` machine now moves a GATE threshold instead of a TURN heading.
 - The 4 px pulse dither now fades across one cell behind each pulse. The cursor uses the palette accent. Pulse numbers use the same size rule as Y-revealed operator values. Play, Pause, Stop and title-case value popins share the large font and bottom position; entering an operator cell shows its value.
 
 ## 0.1.0 - 2026-11-29

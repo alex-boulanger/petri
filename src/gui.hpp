@@ -7,6 +7,6 @@
 #include <vector>
 
 namespace spore {
-// Empty name: restore the autosaved patch (PRD §6), else start from "pulse".
-int run_gui(const std::vector<Machine>& all, const std::string& name, Transport& t);
+// An empty name restores the autosave or opens the ambient factory patch.
+int run_gui(const std::vector<Machine>& all, const std::string& name, Transport* midi, bool silent = false);
 }

@@ -1,5 +1,6 @@
 #include "world_io.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -132,24 +133,78 @@ bool get_str(const Json& o, const char* key, std::string& out, std::string& err)
     return true;
 }
 
+bool read_sound(const Json& root, SoundSettings& sound, int version, std::string& err) {
+    const auto mix = root.obj.find("sound");
+    if (mix == root.obj.end() || mix->second.kind != Json::Obj) {
+        err = "missing sound settings";
+        return false;
+    }
+    const Json& settings = mix->second;
+    auto read = [&](const Json& o, const char* key, int max, uint8_t& field) {
+        long long value;
+        if (!get_int(o, key, 0, max, value, err)) return false;
+        field = static_cast<uint8_t>(value);
+        return true;
+    };
+    if (!read(settings, "delay_feedback", 100, sound.fx[DelayFeedback]) ||
+        !read(settings, "reverb_return", 100, sound.fx[ReverbReturn])) return false;
+    if (version >= 4 && !read(settings, "master", 100, sound.master)) return false;
+    const auto parts = settings.obj.find("parts");
+    if (parts == settings.obj.end() || parts->second.kind != Json::Arr || parts->second.arr.size() != kPartCount) {
+        err = "sound requires four parts";
+        return false;
+    }
+    for (size_t i = 0; i < sound.parts.size(); ++i) {
+        const Json& o = parts->second.arr[i];
+        PartSettings& p = sound.parts[i];
+        uint8_t mute;
+        if (!read(o, "preset", 1, p.preset) || !read(o, "brightness", 100, p.brightness) ||
+            !read(o, "decay", 100, p.decay) || !read(o, "level", 100, p.level) || !read(o, "mute", 1, mute) ||
+            !read(o, "delay", 100, p.delay) || !read(o, "reverb", 100, p.reverb)) return false;
+        p.mute = mute != 0;
+        if (version >= 4 && (!read(o, "pan", 100, p.pan) || !read(o, "cutoff", 100, p.cutoff))) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 std::string world_to_json(const World& w) {
     std::string s;
-    char b[192];
+    char b[256];
     std::snprintf(b, sizeof(b),
                   "{\n  \"format_version\": %d,\n  \"width\": %d,\n  \"height\": %d,\n  \"bpm\": %d,\n  \"gate\": %d,\n"
-                  "  \"root\": %d,\n  \"scale\": \"%s\",\n  \"seed\": %u,\n  \"cells\": [",
+                  "  \"root\": %d,\n  \"scale\": \"%s\",\n  \"seed\": %u,\n",
                   kWorldFormatVersion, w.width, w.height, w.bpm, w.gate, w.root, scale_name(w.scale), w.seed);
     s += b;
+    std::snprintf(b, sizeof(b), "  \"sound\": {\"delay_feedback\": %u, \"reverb_return\": %u, \"master\": %u, \"parts\": [",
+                  w.sound.fx[DelayFeedback], w.sound.fx[ReverbReturn], w.sound.master);
+    s += b;
+    for (size_t i = 0; i < w.sound.parts.size(); ++i) {
+        const PartSettings& p = w.sound.parts[i];
+        std::snprintf(b, sizeof(b), "%s\n    {\"preset\": %u, \"brightness\": %u, \"decay\": %u, \"level\": %u, "
+                      "\"mute\": %u, \"delay\": %u, \"reverb\": %u, \"pan\": %u, \"cutoff\": %u}",
+                      i ? "," : "", p.preset, p.brightness, p.decay, p.level, p.mute, p.delay, p.reverb, p.pan, p.cutoff);
+        s += b;
+    }
+    s += "\n  ]},\n  \"cells\": [";
     bool first = true;
     for (int y = 0; y < w.height; ++y)
         for (int x = 0; x < w.width; ++x) {
             const Cell& c = w.at(x, y);
             if (c.op == Op::Empty) continue;
-            std::snprintf(b, sizeof(b), "%s\n    {\"x\": %d, \"y\": %d, \"op\": \"%s\", \"mount\": \"%c\", \"param\": %d, \"octave\": %d, \"option\": %d}",
+            std::snprintf(b, sizeof(b), "%s\n    {\"x\": %d, \"y\": %d, \"op\": \"%s\", \"mount\": \"%c\", \"param\": %d, \"octave\": %d, \"option\": %d",
                           first ? "" : ",", x, y, info(c.op).name, kDirName[c.mount & 3], c.param, c.octave, c.option);
             s += b;
+            if (plays_notes(c.op)) {
+                std::snprintf(b, sizeof(b), ", \"part\": %u, \"length\": %u", c.part, c.length);
+                s += b;
+            }
+            if (c.op == Op::Chord) {
+                std::snprintf(b, sizeof(b), ", \"voicing\": %u", static_cast<unsigned>(c.voicing));
+                s += b;
+            }
+            s += "}";
             first = false;
         }
     s += first ? "]\n}\n" : "\n  ]\n}\n";
@@ -165,15 +220,21 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
     }
     long long version, width, height, bpm, gate, rootnote, seed;
     if (!get_int(root, "format_version", 0, 1000, version, err)) return false;
-    if (version != 1 && version != kWorldFormatVersion) {
+    if (version < 1 || version > kWorldFormatVersion) {
         err = "unsupported format_version " + std::to_string(version);
         return false;
     }
-    // The screen and world are fixed at 16x12 for now; dimensions are stored for later.
-    if (!get_int(root, "width", 16, 16, width, err) || !get_int(root, "height", 12, 12, height, err) ||
+    if (!get_int(root, "width", kLegacyWidth, kMapWidth, width, err) ||
+        !get_int(root, "height", kLegacyHeight, kMapHeight, height, err) ||
         !get_int(root, "bpm", 40, 200, bpm, err) || !get_int(root, "gate", 10, 200, gate, err) ||
         !get_int(root, "root", 0, 11, rootnote, err) || !get_int(root, "seed", 1, 0xFFFFFFFFll, seed, err))
         return false;
+    const bool legacy_size = width == kLegacyWidth && height == kLegacyHeight;
+    const bool map_size = width == kMapWidth && height == kMapHeight;
+    if (!legacy_size && !(version >= 3 && map_size)) {
+        err = "unsupported patch dimensions";
+        return false;
+    }
     std::string scale_str;
     if (!get_str(root, "scale", scale_str, err)) return false;
     int scale = -1;
@@ -190,6 +251,7 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
     w.root = static_cast<int>(rootnote);
     w.scale = static_cast<Scale>(scale);
     w.seed = static_cast<uint32_t>(seed);
+    if (version >= 3 && !read_sound(root, w.sound, static_cast<int>(version), err)) return false;
 
     auto cells = root.obj.find("cells");
     if (cells == root.obj.end() || cells->second.kind != Json::Arr) {
@@ -215,6 +277,10 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
         Op op = Op::Empty;
         for (int i = 1; i < kOpCount; ++i)
             if (op_str == info(static_cast<Op>(i)).name) op = static_cast<Op>(i);
+        if (version < 4 && op == Op::Control) op = Op::Empty;
+        if (version < 5 && op == Op::Chord) op = Op::Empty;
+        if (version == 3 && op_str == "FX") op = Op::Control;
+        if (version < 3) op = op_str == "OUTPUT" ? Op::Note : op == Op::Note ? Op::Empty : op;
         if (op == Op::Empty) {
             err = where + "unknown op \"" + op_str + "\"";
             return false;
@@ -235,7 +301,8 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
             mount = static_cast<int>(param);
             param = 0;
         }
-        if (param < in.min || param > in.max) {
+        const int max = version == 3 && op == Op::Control ? static_cast<int>(kFxTargetCount) - 1 : in.max;
+        if (param < in.min || param > max) {
             err = where + "param " + std::to_string(param) + " out of range for " + in.name;
             return false;
         }
@@ -249,6 +316,30 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
         cell.param = static_cast<int32_t>(param);
         cell.octave = static_cast<uint8_t>(octave);
         cell.option = static_cast<uint8_t>(option);
+        if (plays_notes(op)) {
+            cell.part = legacy_part(static_cast<int>(param));
+            if (version >= 3) {
+                long long part, length;
+                if (!get_int(c, "part", 0, part_count(op) - 1, part, err) || !get_int(c, "length", 0, 32, length, err)) {
+                    err = where + err;
+                    return false;
+                }
+                if (std::find(kNoteLengths.begin(), kNoteLengths.end(), length) == kNoteLengths.end()) {
+                    err = where + "unsupported note length";
+                    return false;
+                }
+                cell.part = static_cast<Part>(part);
+                cell.length = static_cast<uint8_t>(length);
+            }
+        }
+        if (op == Op::Chord) {
+            long long voicing;
+            if (!get_int(c, "voicing", 0, kChordVoicingCount - 1, voicing, err)) {
+                err = where + err;
+                return false;
+            }
+            cell.voicing = static_cast<ChordVoicing>(voicing);
+        }
     }
     out = std::move(w);
     return true;

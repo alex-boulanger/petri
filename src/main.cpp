@@ -17,7 +17,7 @@ namespace {
 
 void usage() {
     std::printf("spore %s\n", kVersion);
-    std::puts("usage: spore gui [machine] [--mock]      gamepad screen; no machine = restore last patch (default on the Brick)\n"
+    std::puts("usage: spore gui [machine] [--midi | --mock]   standalone gamepad groovebox (default on the Brick)\n"
               "       spore jam [machine] [--mock]      terminal keyboard harness (default on desktop)\n"
               "       spore trace <machine> [ticks]      print deterministic note trace\n"
               "       spore machines                    list reference machines\n"
@@ -57,10 +57,12 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     const auto all = machines();
     bool mock = false;
+    bool midi = false;
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--mock") mock = true;
+        else if (a == "--midi") midi = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "-v" || a == "--version") { std::printf("spore %s\n", kVersion); return 0; }
         else if (a == "--midi-list") return midi_list();
@@ -91,10 +93,11 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (cmd == "trace") return trace(*m, extra.empty() ? 256 : std::strtol(extra.c_str(), nullptr, 10));
+    if (cmd == "gui" && !midi) return run_gui(all, name, nullptr, mock);
 
     std::unique_ptr<Transport> t;
     if (mock) t = std::make_unique<MockTransport>();
     else t = make_transport();
-    if (cmd == "gui") return run_gui(all, name, *t);
+    if (cmd == "gui") return run_gui(all, name, t.get());
     return run_jam(*m, *t);
 }

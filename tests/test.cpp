@@ -1,6 +1,8 @@
 // Spore engine, scheduler and timing tests (PRD §7). Runs on host and Brick;
 // golden trace hashes must match on both.
 
+#include "audio.hpp"
+#include "device_volume.hpp"
 #include "machines.hpp"
 #include "midi_out.hpp"
 #include "player.hpp"
@@ -8,6 +10,7 @@
 #include "world_io.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <set>
 #include <string>
@@ -84,7 +87,7 @@ void test_math() {
     EQ(floor_mod(15, 7), 1);
     EQ(saturate(40000), 32767);
     EQ(saturate(-40000), -32768);
-    EQ(control_map(Op::Source, 0), 64); // zero wraps to max for positive-only ranges
+    EQ(control_map(Op::Source, 0), 1);
     EQ(control_map(Op::Source, 1), 1);
     EQ(control_map(Op::Source, 65), 1);
     EQ(control_map(Op::Add, 5), 5);
@@ -111,6 +114,62 @@ void test_pitch() {
     EQ(pitch(-1, 0, Scale::MinorPenta, 4), 58);
     EQ(pitch(2, 0, Scale::MajorPenta, 4), 64);
     EQ(pitch(0, 11, Scale::Minor, 2), 47); // B2
+}
+
+void test_chord() {
+    constexpr auto triad = ChordVoicing::Triad;
+    constexpr auto open = ChordVoicing::Open;
+    CHECK((chord_pitches(0, 0, Scale::Major, 4, triad) == std::array<uint8_t, 3>{60, 64, 67}));
+    CHECK((chord_pitches(0, 0, Scale::Minor, 4, triad) == std::array<uint8_t, 3>{60, 63, 67}));
+    CHECK((chord_pitches(-1, 0, Scale::Major, 4, triad) == std::array<uint8_t, 3>{59, 62, 65}));
+    CHECK((chord_pitches(0, 0, Scale::MinorPenta, 4, triad) == std::array<uint8_t, 3>{60, 65, 70}));
+    CHECK((chord_pitches(0, 0, Scale::Major, 4, open) == std::array<uint8_t, 3>{60, 67, 76}));
+    const auto high = chord_pitches(13, 11, Scale::Major, 6, open);
+    CHECK(high[0] < high[1] && high[1] < high[2] && high[2] <= 127);
+    EQ(high[0] + 12, pitch(13, 11, Scale::Major, 6));
+
+    World w(4, 4);
+    w.set(1, 0, Op::Source, S, 64);
+    w.set(1, 1, Op::Chord, W, 3);
+    w.set(1, 2, Op::Note, E, 1);
+    Sim sim(w);
+    CHECK(sim.apply_now(at(Edit::Voicing, 1, 1, 1)));
+    CHECK(sim.world().at(1, 1).voicing == open);
+    CHECK(!sim.apply_now(at(Edit::Rotate, 1, 1)));
+    sim.step(true);
+    const TickResult chord = sim.step(true);
+    EQ(chord.notes.size(), 3);
+    if (chord.notes.size() == 3) {
+        EQ(chord.notes[0].pitch, 60);
+        EQ(chord.notes[1].pitch, 67);
+        EQ(chord.notes[2].pitch, 75);
+        for (const Note& note : chord.notes) {
+            EQ(note.channel, 2);
+            CHECK(note.part == Pluck);
+            EQ(note.length, 4);
+        }
+    }
+    CHECK(pulse_at(sim, 1, 1, S));
+    EQ(sim.step(true).notes.size(), 1);
+    CHECK(sim.apply_now(at(Edit::NotePart, 1, 1, 1)));
+    CHECK(sim.world().at(1, 1).part == Tone);
+    CHECK(sim.apply_now(at(Edit::Option, 1, 1)));
+    sim.reset();
+    sim.step();
+    EQ(sim.step().notes.size(), 3);
+    CHECK(!pulse_at(sim, 1, 1));
+
+    World crowded(4, 3);
+    for (int y = 0; y < 3; ++y) {
+        crowded.set(0, y, Op::Source, E, 64);
+        crowded.set(1, y, Op::Chord, E, y + 1);
+    }
+    Sim limited(crowded);
+    limited.step();
+    const TickResult batch = limited.step();
+    EQ(batch.notes.size(), 6);
+    EQ(batch.dropped_notes, 3);
+    CHECK(pulse_at(limited, 1, 2, E));
 }
 
 void test_pulse_machine() {
@@ -159,19 +218,16 @@ void test_source_phase() {
     CHECK((emits == std::vector<uint64_t>{0, 4, 6, 9, 12}));
     EQ(sim.world().at(0, 0).param, 3);
 
-    // A value-0 pulse from either side of SOURCE sets period 64.
+    // A value-0 pulse at SOURCE's side input selects the shortest period.
     World c(4, 4);
     c.set(1, 1, Op::Source, E, 4);
     c.set(1, 0, Op::Source, S, 64);
     Sim mod(c);
-    std::vector<uint64_t> a;
     for (int i = 0; i < 70; ++i) {
-        const uint64_t t = mod.tick();
         mod.step();
-        if (pulse_at(mod, 1, 1, E)) a.push_back(t);
+        CHECK(pulse_at(mod, 1, 1, E));
     }
-    CHECK((a == std::vector<uint64_t>{0, 64}));
-    EQ(mod.runtime(1, 1).param, 64);
+    EQ(mod.runtime(1, 1).param, 1);
     EQ(mod.world().at(1, 1).param, 4); // modulation never changes authored value
     EQ(mod.runtime(1, 1).control_tick, 65); // source fires again at tick 64
 }
@@ -180,7 +236,7 @@ void test_every() {
     World w(4, 1);
     w.set(0, 0, Op::Source, E, 1);
     w.set(1, 0, Op::Every, E, 4);
-    w.set(2, 0, Op::Output, E, 1);
+    w.set(2, 0, Op::Note, E, 1);
     Sim sim(w);
     auto ticks = [](const std::vector<NoteAt>& v) {
         std::vector<uint64_t> t;
@@ -204,7 +260,7 @@ void test_ports_and_simultaneous_control() {
     w.set(1, 0, Op::Source, S, 64); // value into ADD's N side
     w.set(1, 2, Op::Source, N, 64); // value into ADD's S side
     w.set(1, 1, Op::Add, E, 1);
-    w.set(2, 1, Op::Output, E, 1);
+    w.set(2, 1, Op::Note, E, 1);
     Sim sim(w);
     auto notes = run(sim, 4);
     // Both side arrivals set the value before same-tick data.
@@ -239,7 +295,7 @@ void test_ports_and_simultaneous_control() {
     both.set(2, 4, Op::Source, N, 64);
     both.set(2, 3, Op::Add, N, 3);
     both.set(2, 2, Op::Add, E, 1);
-    both.set(3, 2, Op::Output, E, 1);
+    both.set(3, 2, Op::Note, E, 1);
     Sim priority(both);
     const auto prioritized = run(priority, 4);
     EQ(priority.runtime(2, 2).param, 3);
@@ -309,7 +365,7 @@ void test_output_ports() {
     World w(3, 3);
     w.set(1, 0, Op::Source, S, 64);
     w.set(0, 1, Op::Source, E, 64);
-    w.set(1, 1, Op::Output, E, 1);
+    w.set(1, 1, Op::Note, E, 1);
     Sim pass(w);
     run(pass, 2);
     CHECK(pulse_at(pass, 1, 1, S));
@@ -394,7 +450,7 @@ void test_delay() {
     World w(3, 1);
     w.set(0, 0, Op::Source, E, 64);
     w.set(1, 0, Op::Delay, E, 3);
-    w.set(2, 0, Op::Output, E, 1);
+    w.set(2, 0, Op::Note, E, 1);
     Sim sim(w);
     const auto notes = run(sim, 10);
     EQ(notes.size(), 1u);
@@ -430,14 +486,14 @@ void test_arithmetic_bounds() {
     w.set(3, 0, Op::Mult, E, 16);
     w.set(4, 0, Op::Mult, E, 16);
     w.set(5, 0, Op::Add, E, 127);
-    w.set(6, 0, Op::Output, E, 1);
+    w.set(6, 0, Op::Note, E, 1);
     w.set(0, 1, Op::Source, E, 64);
     w.set(1, 1, Op::Add, E, 127);
     w.set(2, 1, Op::Mult, E, -16);
     w.set(3, 1, Op::Mult, E, 16);
     w.set(4, 1, Op::Mult, E, 16);
     w.set(5, 1, Op::Add, E, -127);
-    w.set(6, 1, Op::Output, E, 1);
+    w.set(6, 1, Op::Note, E, 1);
     Sim sim(w);
     run(sim, 8);
     EQ(sim.runtime(6, 0).last_input, 32767);
@@ -537,7 +593,7 @@ void test_midi_dedup_and_cap() {
     for (int r = 0; r < 12; ++r) {
         w.set(0, r, Op::Source, E, 64);
         w.set(1, r, Op::Add, E, r < 2 ? 0 : r - 1); // rows 0 and 1: same pitch
-        w.set(2, r, Op::Output, E, 1);
+        w.set(2, r, Op::Note, E, 1);
     }
     w.at(2, 11).param = 2; // different channel, same pitch as row 0/1 would be kept
     w.at(1, 11).param = 0;
@@ -652,6 +708,325 @@ void test_move_and_undo_semantics() {
     CHECK(!sim.apply_now(at(Edit::Place, 0, 0))); // place only on empty
 }
 
+void test_groovebox_grid() {
+    World w(6, 4);
+    for (int y = 0; y < 2; ++y) {
+        w.set(0, y, Op::Source, E, 64);
+        w.set(1, y, Op::Add, E, y == 0 ? 127 : -17);
+        w.set(2, y, Op::Control, E, DelayFeedback);
+        w.set(3, y, Op::Note, E, 1);
+    }
+    w.set(0, 2, Op::Source, E, 64);
+    w.set(1, 2, Op::Note, E, 1);
+    w.set(0, 3, Op::Source, E, 64);
+    w.set(1, 3, Op::Note, E, 1);
+    Sim sim(w);
+    CHECK(sim.apply_now(at(Edit::NotePart, 1, 3, 1)));
+    CHECK(sim.apply_now(at(Edit::NoteLength, 1, 3, -1)));
+    World edited = sim.world();
+    Sim midi(edited);
+    sim.step(true);
+    midi.step();
+    const TickResult audio_tick = sim.step(true);
+    const TickResult midi_tick = midi.step();
+    EQ(audio_tick.notes.size(), 2);
+    EQ(midi_tick.notes.size(), 1);
+    if (audio_tick.notes.size() == 2) {
+        CHECK(audio_tick.notes[0].part == Tone);
+        CHECK(audio_tick.notes[1].part == Pluck);
+        EQ(audio_tick.notes[1].length, 32);
+    }
+    const TickResult fx_tick = sim.step(true);
+    EQ(fx_tick.controls[DelayFeedback], 0); // last row wins and -17 clamps to zero
+    EQ(fx_tick.controls[ReverbReturn], -1);
+    CHECK(pulse_at(sim, 2, 0, E));
+    const TickResult next = sim.step(true);
+    EQ(next.notes.size(), 2);
+    if (next.notes.size() == 2) {
+        EQ(next.notes[0].pitch, pitch(127, w.root, w.scale, 4));
+        EQ(next.notes[1].pitch, pitch(-17, w.root, w.scale, 4));
+    }
+
+    Sim factory(machine("ambient").world);
+    std::set<Part> parts;
+    bool modulates_delay = false;
+    for (int i = 0; i < 128; ++i) {
+        const TickResult r = factory.step(true);
+        for (const Note& note : r.notes) parts.insert(note.part);
+        if (r.controls[DelayFeedback] >= 0) modulates_delay = true;
+    }
+    EQ(parts.size(), kPartCount);
+    CHECK(modulates_delay);
+}
+
+void test_nextui_volume() {
+    std::array<int32_t, 33> words{};
+    words[0] = 11;
+    words[4] = 13;
+    words[3] = 6;
+    auto volume = [&] { return nextui_volume(words.data(), words.size()); };
+    EQ(volume(), 65);
+    words[27] = 1; // 3.5 mm jack
+    EQ(volume(), 30);
+    words[27] = 0;
+    words[28] = 2; // USB DAC
+    EQ(volume(), 30);
+    words[5] = 1;
+    EQ(volume(), 0);
+    words[14] = -69;
+    EQ(volume(), 30);
+    words[5] = 0;
+    words[28] = 0;
+    words[4] = 20;
+    EQ(volume(), 100);
+    words[4] = 21;
+    EQ(volume(), -1);
+    words[4] = 13;
+    EQ(nextui_volume(words.data(), 29), -1);
+    EQ(nextui_volume(words.data(), 28), -1);
+    words[0] = 10;
+    EQ(nextui_volume(words.data(), 29), 65);
+    EQ(volume(), -1);
+}
+
+void test_large_map() {
+    World legacy;
+    legacy.bpm = 73;
+    legacy.sound.fx[DelayFeedback] = 62;
+    legacy.set(15, 11, Op::Note, W, 3, 5, 1);
+    legacy.at(15, 11).length = 16;
+    World w = expand_map(legacy);
+    EQ(w.width, 64);
+    EQ(w.height, 48);
+    EQ(w.cells.size(), 64 * 48);
+    EQ(w.bpm, legacy.bpm);
+    CHECK(w.sound == legacy.sound);
+    CHECK(w.at(15, 11).op == Op::Note && w.at(15, 11).part == Pluck);
+    EQ(w.at(15, 11).length, 16);
+    EQ(w.at(15, 11).option, 1);
+    CHECK(w.at(16, 11).op == Op::Empty && w.at(15, 12).op == Op::Empty);
+    CHECK(world_to_json(expand_map(w)) == world_to_json(w));
+
+    w.set(0, 0, Op::Source, E, 64);
+    w.set(1, 0, Op::Add, E, 7);
+    w.set(18, 0, Op::Note, E, 1);
+    w.set(63, 0, Op::Turn, S);
+    w.set(63, 16, Op::Control, S, DelayFeedback);
+    w.set(63, 17, Op::Control, S, part_control(Pluck, Pan));
+    w.set(63, 47, Op::Note, S, 3);
+    Sim sim(w);
+    for (int t = 0; t <= 111; ++t) {
+        const TickResult r = sim.step(true);
+        if (t == 16 || t == 32 || t == 48) CHECK(pulse_at(sim, t, 0, E));
+        if (t == 75 || t == 87 || t == 99) CHECK(pulse_at(sim, 63, t - 63, S));
+        if (t == 79) EQ(r.controls[DelayFeedback], 7);
+        if (t == 80) EQ(r.controls[part_control(Pluck, Pan)], 7);
+        if (t == 18 || t == 110) {
+            EQ(r.notes.size(), 1);
+            if (!r.notes.empty()) {
+                CHECK(r.notes[0].part == (t == 18 ? Tone : Pluck));
+                EQ(r.notes[0].pitch, pitch(7, w.root, w.scale, 4));
+            }
+        }
+        if (t == 110) CHECK(pulse_at(sim, 63, 47, S));
+        if (t == 111) CHECK(!pulse_at(sim, 63, 47));
+    }
+    World back;
+    std::string err;
+    CHECK(world_from_json(world_to_json(w), back, err));
+    CHECK(world_to_json(back) == world_to_json(w));
+
+    Sim crossing(machine("crossing").world);
+    for (int t = 0; t <= 61; ++t) {
+        const TickResult r = crossing.step(true);
+        if (t == 6) CHECK(r.notes.size() == 1 && r.notes[0].part == Pluck);
+        if (t == 55) EQ(r.controls[DelayFeedback], 20);
+        if (t == 61) EQ(r.controls[part_control(Tone, Pan)], 20);
+    }
+}
+
+float render_peak(AudioEngine& audio, int blocks) {
+    float peak = 0;
+    bool valid = true;
+    std::array<float, 1024> stereo{};
+    for (int i = 0; i < blocks; ++i) {
+        audio.render(stereo.data(), stereo.size() / 2);
+        for (float sample : stereo) {
+            valid = valid && std::isfinite(sample) && std::abs(sample) < 1;
+            peak = std::max(peak, std::abs(sample));
+        }
+    }
+    CHECK(valid);
+    return peak;
+}
+
+void test_audio() {
+    AudioEngine audio;
+    audio.prepare(48000);
+    SoundSettings dry;
+    for (PartSettings& p : dry.parts) p.delay = p.reverb = 0;
+    TickResult hit;
+    for (int i = 0; i < kPartCount; ++i) {
+        const auto part = static_cast<Part>(i);
+        hit.notes = {{0, 57, part, 32, 0}};
+        for (int preset = 0; preset < 2; ++preset) {
+            dry.parts[part].preset = static_cast<uint8_t>(preset);
+            audio.silence(true);
+            CHECK(audio.submit(dry, 120, 50, &hit));
+            CHECK(render_peak(audio, 35) > 0.003f);
+        }
+    }
+
+    // At 120 BPM the inherited 10% gate is 600 samples at 48 kHz.
+    hit.notes = {{0, 57, Drone, 0, 0}};
+    audio.silence(true);
+    CHECK(audio.submit(dry, 120, 10, &hit));
+    const float short_gate = render_peak(audio, 50);
+    hit.notes[0].length = 8;
+    audio.silence(true);
+    CHECK(audio.submit(dry, 120, 10, &hit));
+    CHECK(render_peak(audio, 50) > short_gate * 5);
+
+    SoundSettings wet = dry;
+    wet.parts[Tone].delay = 100;
+    hit.notes = {{0, 57, Tone, 0, 0}};
+    audio.silence(true);
+    CHECK(audio.submit(wet, 120, 10, &hit));
+    CHECK(render_peak(audio, 10) > 0.003f);
+    audio.silence(false);
+    render_peak(audio, 25);
+    CHECK(render_peak(audio, 8) > 0.003f); // dotted eighth echo at 375 ms
+    audio.silence(true);
+    CHECK(render_peak(audio, 45) == 0);
+
+    wet.parts[Tone].delay = 0;
+    wet.parts[Tone].reverb = 100;
+    wet.fx[ReverbReturn] = 100;
+    CHECK(audio.submit(wet, 120, 10, &hit));
+    render_peak(audio, 30);
+    const float room_tail = render_peak(audio, 12);
+    wet.fx[ReverbReturn] = 0;
+    audio.silence(true);
+    CHECK(audio.submit(wet, 120, 10, &hit));
+    render_peak(audio, 30);
+    CHECK(room_tail > render_peak(audio, 12) + 0.0001f);
+
+    // A hard stop invalidates every pending trigger, even with a full queue.
+    int queued = 0;
+    while (queued < 100 && audio.submit(wet, 120, 50, &hit)) ++queued;
+    CHECK(queued > 0 && queued < 100);
+    audio.silence(true);
+    audio.silence(false);
+    CHECK(render_peak(audio, 10) == 0);
+    CHECK(audio.submit(wet, 120, 50, &hit));
+    CHECK(render_peak(audio, 10) > 0.003f);
+}
+
+void test_audio_player() {
+    World w(4, 2);
+    const int pan = part_control(Pluck, Pan);
+    w.set(0, 0, Op::Source, E, 64);
+    w.set(1, 0, Op::Add, E, 127);
+    w.set(2, 0, Op::Control, E, ReverbReturn);
+    w.set(3, 0, Op::Note, E, 1, 4, 1);
+    w.set(0, 1, Op::Source, E, 64);
+    w.set(2, 1, Op::Control, E, pan);
+    AudioEngine audio;
+    audio.prepare(48000);
+    Sim sim(w);
+    Player player(sim, nullptr, &audio);
+    const int64_t tick = player.tick_ns();
+    player.play(0);
+    for (int i = 0; i < 4; ++i) player.update(i * tick);
+    EQ(player.control_value(ReverbReturn), 100);
+    EQ(player.control_value(pan), 0);
+    EQ(sim.world().sound.control(pan), kPartPanDefaults[Pluck]);
+    player.pause();
+    EQ(player.control_value(ReverbReturn), 100);
+    CHECK(render_peak(audio, 10) == 0); // unconsumed trigger discarded
+    player.edit_control(ReverbReturn, -5);
+    EQ(player.control_value(ReverbReturn), 95);
+    EQ(sim.world().sound.fx[ReverbReturn], 95);
+    EQ(player.control_overrides()[ReverbReturn], -1);
+    EQ(player.control_value(pan), 0);
+
+    player.reset();
+    player.play(0);
+    for (int i = 0; i < 4; ++i) player.update(i * tick);
+    CHECK(render_peak(audio, 15) > 0.003f);
+    player.panic();
+    EQ(player.control_value(ReverbReturn), 95);
+    EQ(player.control_value(pan), kPartPanDefaults[Pluck]);
+    CHECK(render_peak(audio, 40) == 0);
+}
+
+void test_mixer_audio() {
+    AudioEngine audio;
+    audio.prepare(48000);
+    SoundSettings sound;
+    PartSettings& tone = sound.parts[Tone];
+    tone.delay = tone.reverb = 0;
+    tone.pan = 0;
+    TickResult hit;
+    hit.notes = {{0, 84, Tone, 32, 0}};
+    CHECK(audio.submit(sound, 120, 50, &hit));
+
+    auto settled_peak = [&] {
+        std::array<float, 1024> samples{};
+        std::array<float, 2> peak{};
+        for (int block = 0; block < 36; ++block) {
+            audio.render(samples.data(), samples.size() / 2);
+            if (block < 30) continue;
+            for (size_t i = 0; i < samples.size(); ++i)
+                peak[i % 2] = std::max(peak[i % 2], std::abs(samples[i]));
+        }
+        return peak;
+    };
+    const auto left = settled_peak();
+    CHECK(left[0] > 0.02f && left[1] == 0);
+    tone.pan = 100;
+    CHECK(audio.submit(sound, 120, 50, nullptr));
+    const auto right = settled_peak();
+    CHECK(right[1] > 0.02f && right[0] < 0.00001f);
+    tone.cutoff = 0;
+    CHECK(audio.submit(sound, 120, 50, nullptr));
+    const auto filtered = settled_peak();
+    CHECK(filtered[1] > 0.0005f && filtered[1] < right[1] * 0.35f);
+    sound.master = 0;
+    CHECK(audio.submit(sound, 120, 50, nullptr));
+    CHECK(settled_peak()[1] < 0.00001f);
+}
+
+void test_chord_voice_stealing() {
+    constexpr int rate = 48000;
+    AudioEngine audio;
+    audio.prepare(rate);
+    SoundSettings dry;
+    dry.parts[Tone].delay = dry.parts[Tone].reverb = dry.parts[Tone].brightness = 0;
+    TickResult old;
+    for (uint8_t key = 30; key < 34; ++key) old.notes.push_back({0, key, Tone, 32, 0});
+    CHECK(audio.submit(dry, 120, 50, &old));
+    constexpr int frames = 8192;
+    std::array<float, frames * 2> samples{};
+    audio.render(samples.data(), frames);
+    TickResult chord;
+    const auto keys = chord_pitches(0, 0, Scale::Major, 5, ChordVoicing::Triad);
+    for (uint8_t key : keys) chord.notes.push_back({0, key, Tone, 4, 0});
+    CHECK(audio.submit(dry, 120, 50, &chord));
+    audio.render(samples.data(), 2048);
+    audio.render(samples.data(), frames);
+    for (uint8_t key : keys) {
+        // Check the fundamental of each newly allocated voice in the dry mix.
+        const double step = 6.28318530718 * 440.0 * std::exp2((key - 69) / 12.0) / rate;
+        double re = 0, im = 0;
+        for (int i = 0; i < frames; ++i) {
+            re += samples[i * 2] * std::cos(step * i);
+            im += samples[i * 2] * std::sin(step * i);
+        }
+        CHECK(2 * std::hypot(re, im) / frames > 0.01);
+    }
+}
+
 // ---- MIDI scheduler ----
 
 struct Msg {
@@ -733,6 +1108,28 @@ bool balanced(const std::vector<Msg>& m) {
 }
 
 void test_player() {
+    {
+        World w(2, 1);
+        w.set(0, 0, Op::Source, E, 64);
+        w.set(1, 0, Op::Chord, E, 2);
+        Sim sim(w);
+        MockTransport transport;
+        MidiOut midi(transport);
+        Player player(sim, midi);
+        player.play(0);
+        player.update(0);
+        transport.bytes.clear();
+        const int64_t tick = player.tick_ns();
+        player.update(tick);
+        CHECK((transport.bytes == std::vector<uint8_t>{0x91, 60, 100, 0x91, 63, 100, 0x91, 67, 100}));
+        transport.bytes.clear();
+        player.update(5 * tick - 1);
+        CHECK(transport.bytes.empty());
+        player.update(5 * tick);
+        const auto offs = msgs(transport);
+        EQ(offs.size(), 3);
+        for (const Msg& off : offs) EQ(off.s, 0x81);
+    }
     const int64_t ms = 1'000'000;
     {
         Sim sim(machine("pulse").world); // 120 BPM: 125 ms ticks
@@ -783,7 +1180,7 @@ void test_player() {
         // Gate 200% on a note every tick: retriggers stay balanced.
         World w(3, 1);
         w.set(0, 0, Op::Source, E, 1);
-        w.set(1, 0, Op::Output, E, 1);
+        w.set(1, 0, Op::Note, E, 1);
         w.gate = 200;
         Sim sim(w);
         MockTransport t;
@@ -860,10 +1257,17 @@ void test_world_io() {
         w.root = 11;
         w.scale = Scale::MajorPenta;
         w.seed = 0xFFFFFFFFu;
-        w.set(15, 11, Op::Output, W, 16, 6);
+        w.set(15, 11, Op::Note, W, 16, 6);
         w.set(0, 0, Op::Turn, S);
         w.set(1, 0, Op::Gate, W, 9, 4, 1);
-        w.set(2, 0, Op::Output, E, 3, 4, 1);
+        w.set(2, 0, Op::Note, E, 3, 4, 1);
+        w.at(2, 0).length = 16;
+        w.set(3, 0, Op::Control, W, ReverbReturn);
+        w.sound.parts[Pluck] = {1, 72, 81, 32, true, 92, 0};
+        w.sound.parts[Pluck].pan = 28;
+        w.sound.parts[Pluck].cutoff = 64;
+        w.sound.master = 73;
+        w.sound.fx[ReverbReturn] = 62;
         World back;
         std::string err;
         CHECK(world_from_json(world_to_json(w), back, err));
@@ -877,6 +1281,11 @@ void test_world_io() {
         EQ(back.at(0, 0).mount, S);
         EQ(back.at(1, 0).option, 1);
         EQ(back.at(2, 0).option, 1);
+        CHECK(back.at(2, 0).part == Pluck);
+        EQ(back.at(2, 0).length, 16);
+        CHECK(back.at(3, 0).op == Op::Control);
+        EQ(back.at(3, 0).param, ReverbReturn);
+        CHECK(back.sound == w.sound);
         EQ(back.at(1, 0).param, 9);
         // A restored world replays exactly like the original.
         Sim a(w), b(back);
@@ -899,9 +1308,41 @@ void test_world_io() {
         EQ(old.at(0, 0).mount, E);
         EQ(old.at(0, 0).param, 0);
         EQ(old.at(1, 0).option, 0);
+        CHECK(old.at(1, 0).part == Drone);
+        EQ(old.at(1, 0).length, 0);
         std::string bad = v1;
         bad.replace(bad.find("\"param\": 1"), 11, "\"param\": 7");
         CHECK(!world_from_json(bad, old, err));
+    }
+    {
+        const std::string v2 = "{\"format_version\": 2, \"width\": 16, \"height\": 12, \"bpm\": 120, \"gate\": 50, "
+                               "\"root\": 0, \"scale\": \"MINOR\", \"seed\": 1, \"cells\": ["
+                               "{\"x\": 1, \"y\": 0, \"op\": \"OUTPUT\", \"mount\": \"W\", \"param\": 10, "
+                               "\"octave\": 2, \"option\": 1}]}";
+        World old;
+        std::string err;
+        CHECK(world_from_json(v2, old, err));
+        CHECK(old.at(1, 0).op == Op::Note && old.at(1, 0).part == Percussion);
+        EQ(old.at(1, 0).param, 10);
+        EQ(old.at(1, 0).option, 1);
+        EQ(old.at(1, 0).octave, 2);
+        CHECK(old.sound == SoundSettings{});
+    }
+    {
+        const std::string part = R"({"preset":0,"brightness":45,"decay":50,"level":65,"mute":0,"delay":25,"reverb":35})";
+        const std::string v3 = R"({"format_version":3,"width":64,"height":48,"bpm":120,"gate":50,"root":0,"scale":"MINOR","seed":1,)"
+                R"("sound":{"delay_feedback":38,"reverb_return":45,"parts":[)" + part + "," + part + "," + part + "," + part +
+                R"(]},"cells":[{"x":49,"y":36,"op":"FX","mount":"S","param":1,"octave":4,"option":0}]})";
+        World old;
+        std::string err;
+        CHECK(world_from_json(v3, old, err));
+        CHECK(old.in(49, 36));
+        if (old.in(49, 36)) {
+            CHECK(old.at(49, 36).op == Op::Control);
+            EQ(old.at(49, 36).param, ReverbReturn);
+            EQ(old.at(49, 36).mount, S);
+        }
+        CHECK(old.sound == SoundSettings{});
     }
     // Rejections leave the destination untouched.
     const std::string good = world_to_json(machines()[1].world);
@@ -921,8 +1362,13 @@ void test_world_io() {
     CHECK(rejects(""));
     CHECK(rejects("[]"));
     CHECK(rejects(good.substr(0, good.size() / 2)));         // truncated
-    CHECK(rejects(swap("\"format_version\": 2", "\"format_version\": 3")));
+    CHECK(rejects(swap("\"format_version\": 5", "\"format_version\": 6")));
+    CHECK(rejects(swap("\"pan\": 45", "\"pan\": 101")));
+    CHECK(rejects(swap("\"part\": 0", "\"part\": 4")));
+    CHECK(rejects(swap("\"length\": 0", "\"length\": 3")));
+    CHECK(rejects(swap("\"preset\": 0", "\"preset\": 2")));
     CHECK(rejects(swap("\"width\": 16", "\"width\": 20")));
+    CHECK(rejects(swap("\"width\": 16", "\"width\": 64")));
     CHECK(rejects(swap("\"bpm\": 120", "\"bpm\": 999")));
     CHECK(rejects(swap("\"scale\": \"MINOR\"", "\"scale\": \"LYDIAN\"")));
     CHECK(rejects(swap("\"op\": \"SOURCE\"", "\"op\": \"SPLAT\"")));
@@ -950,6 +1396,7 @@ void test_world_io() {
 int main() {
     test_math();
     test_pitch();
+    test_chord();
     test_pulse_machine();
     test_melody_machine();
     test_source_phase();
@@ -971,6 +1418,13 @@ int main() {
     test_determinism();
     test_panic_and_reset();
     test_move_and_undo_semantics();
+    test_groovebox_grid();
+    test_nextui_volume();
+    test_large_map();
+    test_audio();
+    test_audio_player();
+    test_mixer_audio();
+    test_chord_voice_stealing();
     test_midi_out();
     test_player();
     test_world_io();

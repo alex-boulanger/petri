@@ -13,8 +13,8 @@ GIT_TAGGED := $(shell git tag --points-at HEAD 2>/dev/null | grep -qx 'v$(VERSIO
 BUILD_VERSION := $(VERSION)$(if $(and $(GIT_TAGGED),$(if $(GIT_DIRTY),,yes)),,$(if $(GIT_REV),+$(GIT_REV)$(GIT_DIRTY)))
 VERSION_FLAG := -DSPORE_VERSION=\"$(BUILD_VERSION)\"
 
-CORE := src/sim.cpp src/midi_out.cpp src/player.cpp src/machines.cpp src/world_io.cpp
-APP := $(CORE) src/tui.cpp src/gui.cpp src/mirror.cpp src/main.cpp
+CORE := src/sim.cpp src/audio.cpp src/midi_out.cpp src/player.cpp src/machines.cpp src/world_io.cpp src/device_volume.cpp
+APP := $(CORE) src/audio_device.cpp src/tui.cpp src/gui.cpp src/mirror.cpp src/main.cpp
 PKG_CONFIG ?= pkg-config
 HEADERS := $(wildcard src/*.hpp)
 

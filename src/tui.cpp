@@ -224,9 +224,9 @@ private:
             }
         }
 
-        const char* glyphs = "s>t y+*%#/ro=?~";
+        const char* glyphs = "s>t y+*%#/ro=?~fh";
         const Op ops[] = {Op::Source, Op::Turn,  Op::Turn,   Op::Empty, Op::Fork,  Op::Add,  Op::Mult, Op::Mod,
-                          Op::Count,  Op::Every, Op::Random, Op::Output, Op::Gate, Op::Chance, Op::Delay};
+                          Op::Count,  Op::Every, Op::Random, Op::Note, Op::Gate, Op::Chance, Op::Delay, Op::Control, Op::Chord};
         for (int i = 0; glyphs[i]; ++i) {
             if (k == glyphs[i] && ops[i] != Op::Empty) {
                 if (cell.op != Op::Empty) {
@@ -261,14 +261,19 @@ private:
             edit(Edit::Param, k == '[' ? -1 : k == ']' ? 1 : k == '{' ? -10 : 10);
             break;
         case 'k':
-            if (cell.op != Op::Output && cell.op != Op::Gate) break;
+            if (!plays_notes(cell.op) && cell.op != Op::Gate) break;
             remember({{cx_, cy_}});
             edit(Edit::Option);
             break;
         case 'e': case 'E':
-            if (cell.op != Op::Output) break;
+            if (!plays_notes(cell.op)) break;
             remember({{cx_, cy_}});
             edit(Edit::Octave, k == 'e' ? -1 : 1);
+            break;
+        case 'H':
+            if (cell.op != Op::Chord) break;
+            remember({{cx_, cy_}});
+            edit(Edit::Voicing, 1);
             break;
         case 'd': case 127: case 8:
             if (cell.op == Op::Empty) break;
@@ -354,8 +359,7 @@ private:
             s += " ";
             s += info(c.op).glyph;
         }
-        // Operators show their output heading; OUTPUT has none.
-        if (c.op != Op::Empty && c.op != Op::Output) s += std::string("\x1b[38;5;65m") + kArrow[c.mount];
+        if (c.op != Op::Empty && !plays_notes(c.op)) s += std::string("\x1b[38;5;65m") + kArrow[c.mount];
         else s += " ";
         // Pulse / fading trail.
         if (pulse_dir >= 0) s += std::string("\x1b[38;5;214m") + kArrow[pulse_dir];
@@ -380,7 +384,7 @@ private:
         } else if (c.op == Op::Turn) {
             std::snprintf(b, sizeof(b), " data from any side -> %c", kDirName[c.mount]);
             s += b;
-        } else if (c.op == Op::Output) {
+        } else if (plays_notes(c.op)) {
             s += c.option ? " data from any side, kept" : " data from any side, passed on";
         } else if (c.op != Op::Empty) {
             std::snprintf(b, sizeof(b), " data %c->%c", kDirName[opposite(c.mount)], kDirName[c.mount]);
@@ -397,7 +401,18 @@ private:
             s += b;
             break;
         case Op::Count: std::snprintf(b, sizeof(b), "  counter %d", r.counter); s += b; break;
-        case Op::Output: std::snprintf(b, sizeof(b), "  ch %d  oct %d", c.param, c.octave); s += b; break;
+        case Op::Chord:
+        case Op::Note:
+            std::snprintf(b, sizeof(b), "  ch %d  oct %d", c.param, c.octave);
+            s += b;
+            if (c.op == Op::Chord) s += std::string("  ") + voicing_name(c.voicing);
+            break;
+        case Op::Control: {
+            const Part target = control_part(c.param);
+            if (target != kPartCount) s += std::string("  ") + part_name(target);
+            s += std::string("  ") + control_name(c.param);
+            break;
+        }
         case Op::Empty: break;
         default: std::snprintf(b, sizeof(b), "  param %d (live %d)", c.param, r.param); s += b;
         }
@@ -408,8 +423,14 @@ private:
         if (r.has_input) {
             std::snprintf(b, sizeof(b), "  last in %d", r.last_input);
             s += b;
-            if (c.op == Op::Output)
+            if (c.op == Op::Note)
                 s += " = " + note_name(pitch(r.last_input, sim_.world().root, sim_.world().scale, c.octave));
+            if (c.op == Op::Chord) {
+                s += " =";
+                const World& w = sim_.world();
+                for (uint8_t key : chord_pitches(r.last_input, w.root, w.scale, c.octave, c.voicing))
+                    s += " " + note_name(key);
+            }
         }
         return s;
     }

@@ -16,10 +16,12 @@ const OpInfo kInfo[kOpCount] = {
     {'#', "COUNT", true, true, 1, 128, 128},
     {'/', "EVERY", true, true, 1, 64, 4},
     {'R', "RANDOM", true, true, 1, 128, 4},
-    {'O', "OUTPUT", true, false, 1, 16, 1},
+    {'O', "NOTE", true, false, 1, 16, 1},
     {'=', "GATE", true, true, 0, 128, 4},
     {'?', "CHANCE", true, true, 0, 100, 50},
     {'~', "DELAY", true, true, 1, 16, 2},
+    {'f', "CONTROL", true, false, 0, kControlCount - 1, DelayFeedback},
+    {'h', "CHORD", true, false, 1, 16, 1},
 };
 
 const int kMajor[] = {0, 2, 4, 5, 7, 9, 11};
@@ -31,9 +33,73 @@ const int kDx[4] = {0, 1, 0, -1};
 const int kDy[4] = {-1, 0, 1, 0};
 
 int64_t floor_div(int64_t x, int64_t n) { return (x - floor_mod(x, n)) / n; }
+
+struct ScaleSteps {
+    const int* offsets;
+    int count;
+
+    int semitones(int degree) const {
+        return 12 * static_cast<int>(floor_div(degree, count)) + offsets[floor_mod(degree, count)];
+    }
+};
+
+ScaleSteps scale_steps(Scale scale) {
+    switch (scale) {
+    case Scale::Major: return {kMajor, 7};
+    case Scale::Minor: return {kMinor, 7};
+    case Scale::MajorPenta: return {kMajorPenta, 5};
+    case Scale::MinorPenta: return {kMinorPenta, 5};
+    }
+    return {kMinor, 7};
+}
+
+int wrapped_degree(int32_t degree, int count) {
+    return floor_mod(static_cast<int64_t>(degree) + count, 3 * count) - count;
+}
 } // namespace
 
 const OpInfo& info(Op op) { return kInfo[static_cast<int>(op)]; }
+
+const char* part_name(Part part) {
+    static const char* names[] = {"TONE", "PLUCK", "DRONE", "PERCUSSION"};
+    return names[part];
+}
+
+const char* control_name(int target) {
+    static const char* fx[] = {"DELAY FEEDBACK", "REVERB RETURN"};
+    static const char* part[] = {"LEVEL", "PAN", "FILTER", "DELAY SEND", "REVERB SEND"};
+    return target < kFxTargetCount ? fx[target] : part[(target - kFxTargetCount) % kPartControlCount];
+}
+
+Part legacy_part(int channel) {
+    switch (channel) {
+    case 2: case 4: return Drone;
+    case 3: return Pluck;
+    case 10: return Percussion;
+    default: return Tone;
+    }
+}
+
+bool PartSettings::operator==(const PartSettings& other) const {
+    return preset == other.preset && brightness == other.brightness && decay == other.decay &&
+           level == other.level && mute == other.mute && delay == other.delay && reverb == other.reverb &&
+           pan == other.pan && cutoff == other.cutoff;
+}
+
+SoundSettings::SoundSettings() {
+    for (size_t i = 0; i < parts.size(); ++i) parts[i].pan = kPartPanDefaults[i];
+}
+
+const uint8_t& SoundSettings::control(int target) const {
+    constexpr uint8_t PartSettings::* fields[] = {&PartSettings::level, &PartSettings::pan, &PartSettings::cutoff,
+                                                  &PartSettings::delay, &PartSettings::reverb};
+    if (target < kFxTargetCount) return fx[target];
+    return parts[control_part(target)].*fields[(target - kFxTargetCount) % kPartControlCount];
+}
+
+uint8_t& SoundSettings::control(int target) {
+    return const_cast<uint8_t&>(static_cast<const SoundSettings&>(*this).control(target));
+}
 
 const char* scale_name(Scale s) {
     switch (s) {
@@ -56,33 +122,44 @@ int16_t saturate(int64_t v) {
 
 int32_t control_map(Op op, int32_t v) {
     const OpInfo& i = info(op);
+    if (op == Op::Source && v == 0) return i.min;
     return i.min + floor_mod(static_cast<int64_t>(v) - i.min, i.max - i.min + 1);
 }
 
 int pitch(int32_t degree, int root, Scale scale, int octave) {
-    const int* steps = kMinor;
-    int len = 7;
-    switch (scale) {
-    case Scale::Major: steps = kMajor; break;
-    case Scale::Minor: steps = kMinor; break;
-    case Scale::MajorPenta: steps = kMajorPenta; len = 5; break;
-    case Scale::MinorPenta: steps = kMinorPenta; len = 5; break;
-    }
-    const int64_t d = floor_mod(static_cast<int64_t>(degree) + len, 3 * len) - len;
-    return 12 * (octave + 1) + root + 12 * static_cast<int>(floor_div(d, len)) + steps[floor_mod(d, len)];
+    const ScaleSteps steps = scale_steps(scale);
+    return 12 * (octave + 1) + root + steps.semitones(wrapped_degree(degree, steps.count));
+}
+
+const char* voicing_name(ChordVoicing voicing) {
+    return voicing == ChordVoicing::Open ? "OPEN" : "TRIAD";
+}
+
+std::array<uint8_t, 3> chord_pitches(int32_t degree, int root, Scale scale, int octave, ChordVoicing voicing) {
+    const ScaleSteps steps = scale_steps(scale);
+    const int d = wrapped_degree(degree, steps.count);
+    const bool open = voicing == ChordVoicing::Open;
+    int base = 12 * (octave + 1) + root;
+    const int top = steps.semitones(d + (open ? steps.count + 2 : 4));
+    if (base + top > 127) base -= 12;
+    return {static_cast<uint8_t>(base + steps.semitones(d)),
+            static_cast<uint8_t>(base + steps.semitones(d + (open ? 4 : 2))),
+            static_cast<uint8_t>(base + top)};
 }
 
 Cell make_cell(Op op) {
     Cell c;
     c.op = op;
     c.param = info(op).def;
+    if (op == Op::Chord) c.length = 4;
     return c;
 }
 
 bool data_port(const Cell& c, int from) {
     switch (c.op) {
     case Op::Empty:
-    case Op::Output: return true;
+    case Op::Chord:
+    case Op::Note: return true;
     case Op::Turn: return from != c.mount;
     default: return from == opposite(c.mount);
     }
@@ -103,9 +180,24 @@ void World::set(int x, int y, Op op, int mount, int param, int octave, int optio
     Cell c = make_cell(op);
     c.mount = static_cast<uint8_t>(mount & 3);
     if (param != INT32_MIN) c.param = param;
+    if (plays_notes(op)) {
+        const Part part = legacy_part(c.param);
+        if (part < part_count(op)) c.part = part;
+    }
     c.octave = static_cast<uint8_t>(octave);
     c.option = static_cast<uint8_t>(option & 1);
     at(x, y) = c;
+}
+
+World expand_map(World world) {
+    if (world.width != kLegacyWidth || world.height != kLegacyHeight) return world;
+    std::vector<Cell> cells(static_cast<size_t>(kMapWidth * kMapHeight));
+    for (int y = 0; y < world.height; ++y)
+        std::copy_n(world.cells.begin() + y * world.width, world.width, cells.begin() + y * kMapWidth);
+    world.width = kMapWidth;
+    world.height = kMapHeight;
+    world.cells = std::move(cells);
+    return world;
 }
 
 Sim::Sim(World w) : world_(std::move(w)) {
@@ -172,11 +264,11 @@ bool Sim::apply(const Edit& e, std::vector<Pulse>* injections) {
         reset_runtime(e.x, e.y);
         return true;
     case Edit::Rotate:
-        if (c.op == Op::Empty || c.op == Op::Output) return false; // OUTPUT has no direction
+        if (c.op == Op::Empty || plays_notes(c.op)) return false;
         c.mount = static_cast<uint8_t>((c.mount + 1) & 3);
         return true;
     case Edit::Option:
-        if (c.op != Op::Output && c.op != Op::Gate) return false;
+        if (!plays_notes(c.op) && c.op != Op::Gate) return false;
         c.option ^= 1;
         return true;
     case Edit::Param: {
@@ -188,9 +280,40 @@ bool Sim::apply(const Edit& e, std::vector<Pulse>* injections) {
         return true;
     }
     case Edit::Octave:
-        if (c.op != Op::Output) return false;
+        if (!plays_notes(c.op)) return false;
         c.octave = static_cast<uint8_t>(std::min(6, std::max(2, c.octave + e.value)));
         return true;
+    case Edit::NotePart:
+        if (!plays_notes(c.op)) return false;
+        c.part = static_cast<Part>(floor_mod(static_cast<int64_t>(c.part) + e.value, part_count(c.op)));
+        return true;
+    case Edit::NoteLength: {
+        if (!plays_notes(c.op)) return false;
+        const auto index = std::find(kNoteLengths.begin(), kNoteLengths.end(), c.length) - kNoteLengths.begin();
+        c.length = kNoteLengths[static_cast<size_t>(floor_mod(index + e.value, kNoteLengths.size()))];
+        return true;
+    }
+    case Edit::Voicing:
+        if (c.op != Op::Chord) return false;
+        c.voicing = static_cast<ChordVoicing>(floor_mod(static_cast<int64_t>(c.voicing) + e.value, kChordVoicingCount));
+        return true;
+    case Edit::ControlDestination: {
+        if (c.op != Op::Control) return false;
+        const int group = c.param < kFxTargetCount ? 0 : control_part(c.param) + 1;
+        const int next = floor_mod(static_cast<int64_t>(group) + e.value, kPartCount + 1);
+        c.param = next ? part_control(static_cast<Part>(next - 1), Level) : static_cast<int>(DelayFeedback);
+        r.param = c.param;
+        return true;
+    }
+    case Edit::ControlParameter: {
+        if (c.op != Op::Control) return false;
+        const bool shared = c.param < kFxTargetCount;
+        const int first = shared ? 0 : part_control(control_part(c.param), Level);
+        const int count = shared ? static_cast<int>(kFxTargetCount) : static_cast<int>(kPartControlCount);
+        c.param = first + floor_mod(static_cast<int64_t>(c.param) - first + e.value, count);
+        r.param = c.param;
+        return true;
+    }
     case Edit::Move: {
         if (c.op == Op::Empty || !world_.in(e.x2, e.y2)) return false;
         Cell& d = world_.at(e.x2, e.y2);
@@ -231,7 +354,7 @@ uint32_t Sim::random_below(uint32_t n) {
     return r % n;
 }
 
-TickResult Sim::step() {
+TickResult Sim::step(bool internal_audio) {
     TickResult result;
     result.tick = tick_;
     const int width = world_.width;
@@ -276,7 +399,7 @@ TickResult Sim::step() {
     }
 
     // 4. Data: from behind the mounting; TURN from any side but its front;
-    //    OUTPUT and empty cells from every side. Other arrivals are dropped.
+    //    NOTE, CHORD and empty cells from every side. Other arrivals are dropped.
     //    Outgoing headings stay unique per cell: TURN keeps only its last data
     //    arrival in N/E/S/W order, and every other cell emits once per heading.
     out_.clear();
@@ -294,7 +417,22 @@ TickResult Sim::step() {
         r.held_first = static_cast<uint8_t>((r.held_first + 1) % r.held.size());
         --r.held_count;
     }
-    std::vector<Note> requests;
+    auto already_requested = [&](const Note& note) {
+        for (const Note& other : result.notes) {
+            if (internal_audio) {
+                if (other.part == note.part && (note.part == Percussion ? other.drum == note.drum : other.pitch == note.pitch))
+                    return true;
+            } else if (other.channel == note.channel && other.pitch == note.pitch) {
+                return true;
+            }
+        }
+        return false;
+    };
+    auto request_note = [&](const Note& note) {
+        if (already_requested(note)) return;
+        if (result.notes.size() == kMaxNotesPerTick) ++result.dropped_notes;
+        else result.notes.push_back(note);
+    };
     for (size_t c = 0; c < world_.cells.size(); ++c) {
         const Cell& cell = world_.cells[c];
         Runtime& r = rt_[c];
@@ -333,10 +471,30 @@ TickResult Sim::step() {
                 if (++r.hits % static_cast<uint64_t>(r.param) == 0) emit(c, h, v);
                 break;
             case Op::Random: emit(c, h, static_cast<int32_t>(random_below(static_cast<uint32_t>(r.param)))); break;
-            case Op::Output:
+            case Op::Note:
                 r.note = static_cast<uint8_t>(pitch(v, world_.root, world_.scale, cell.octave));
-                requests.push_back({static_cast<uint8_t>(r.param - 1), r.note});
+                request_note({static_cast<uint8_t>(cell.param - 1), r.note, cell.part, cell.length,
+                              static_cast<uint8_t>(floor_mod(v, 3))});
                 if (cell.option == 0) emit(c, p.heading, v);
+                break;
+            case Op::Chord: {
+                const auto pitches = chord_pitches(v, world_.root, world_.scale, cell.octave, cell.voicing);
+                r.note = pitches.front();
+                std::array<Note, 3> new_notes{};
+                size_t count = 0;
+                for (uint8_t key : pitches) {
+                    const Note note{static_cast<uint8_t>(cell.param - 1), key, cell.part, cell.length, 0};
+                    if (!already_requested(note)) new_notes[count++] = note;
+                }
+                if (result.notes.size() + count > kMaxNotesPerTick) result.dropped_notes += static_cast<uint32_t>(count);
+                else result.notes.insert(result.notes.end(), new_notes.begin(), new_notes.begin() + count);
+                if (cell.option == 0) emit(c, p.heading, v);
+                break;
+            }
+            case Op::Control:
+                result.controls[static_cast<size_t>(cell.param)] = std::clamp<int16_t>(v, 0, 100);
+                r.control_tick = tick_;
+                emit(c, h, v);
                 break;
             case Op::Gate: emit(c, v >= r.param ? h : branch_heading(cell), v); break;
             case Op::Chance:
@@ -380,16 +538,6 @@ TickResult Sim::step() {
     if (out_.size() > kMaxPulses) {
         result.dropped_pulses += static_cast<uint32_t>(out_.size() - kMaxPulses);
         out_.resize(kMaxPulses);
-    }
-
-    // MIDI: first request per channel/pitch wins, then cap Note Ons.
-    for (const Note& n : requests) {
-        const bool dup = std::any_of(result.notes.begin(), result.notes.end(), [&](const Note& o) {
-            return o.channel == n.channel && o.pitch == n.pitch;
-        });
-        if (dup) continue;
-        if (result.notes.size() >= kMaxNotesPerTick) ++result.dropped_notes;
-        else result.notes.push_back(n);
     }
 
     // 6. Publish and advance.

@@ -11,18 +11,24 @@
 
 namespace spore {
 
+class AudioEngine;
+
 constexpr int64_t kMaxLagNs = 1'000'000'000;  // larger jump: assume suspend, pause
 constexpr int64_t kMissWindowNs = 2'000'000'000;
 constexpr int kMaxMissesInWindow = 4;
 
 class Player {
 public:
-    Player(Sim& sim, MidiOut& midi) : sim_(sim), midi_(midi) {}
+    Player(Sim& sim, MidiOut& midi) : Player(sim, &midi, nullptr) {}
+    Player(Sim& sim, MidiOut* midi, AudioEngine* audio) : sim_(sim), midi_(midi), audio_(audio) {}
 
     void play(int64_t now);
     void pause(const std::string& fault = "");
     void panic();
     void reset();
+    void edit_control(int target, int delta);
+    int control_value(int target) const;
+    const ControlValues& control_overrides() const { return live_controls_; }
 
     // Advance to `now`; returns the next time update() needs to run.
     int64_t update(int64_t now);
@@ -36,8 +42,14 @@ public:
     int64_t tick_ns() const;
 
 private:
+    bool publish_audio(const TickResult* tick);
+
     Sim& sim_;
-    MidiOut& midi_;
+    MidiOut* midi_;
+    AudioEngine* audio_;
+    ControlValues live_controls_ = untouched_controls();
+    SoundSettings sent_sound_;
+    int sent_bpm_ = 0;
     bool playing_ = false;
     int64_t next_tick_ = 0;
     std::string fault_;

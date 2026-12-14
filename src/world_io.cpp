@@ -146,8 +146,21 @@ bool read_sound(const Json& root, SoundSettings& sound, int version, std::string
         field = static_cast<uint8_t>(value);
         return true;
     };
-    if (!read(settings, "delay_feedback", 100, sound.fx[DelayFeedback]) ||
-        !read(settings, "reverb_return", 100, sound.fx[ReverbReturn])) return false;
+    if (version >= 9) {
+        static const char* keys[kFxTargetCount] = {"delay_time",   "delay_feedback", "delay_tone", "delay_level",
+                                                   "reverb_decay", "reverb_tone",    "reverb_level"};
+        for (int i = 0; i < kFxTargetCount; ++i)
+            if (!read(settings, keys[i], 100, sound.fx[i])) return false;
+        uint8_t mode;
+        if (!read(settings, "delay_mode", kDelayModeCount - 1, mode)) return false;
+        sound.delay_mode = static_cast<DelayMode>(mode);
+    } else {
+        // Before ADR 0005 feedback topped out at 85% of today's scale.
+        uint8_t feedback;
+        if (!read(settings, "delay_feedback", 100, feedback) ||
+            !read(settings, "reverb_return", 100, sound.fx[ReverbLevel])) return false;
+        sound.fx[DelayFeedback] = static_cast<uint8_t>((feedback * 85 + 50) / 100);
+    }
     if (version >= 4 && !read(settings, "master", 100, sound.master)) return false;
     const auto parts = settings.obj.find("parts");
     if (parts == settings.obj.end() || parts->second.kind != Json::Arr || parts->second.arr.size() != kPartCount) {
@@ -171,14 +184,19 @@ bool read_sound(const Json& root, SoundSettings& sound, int version, std::string
 
 std::string world_to_json(const World& w) {
     std::string s;
-    char b[256];
+    char b[512];
     std::snprintf(b, sizeof(b),
                   "{\n  \"format_version\": %d,\n  \"width\": %d,\n  \"height\": %d,\n  \"bpm\": %d,\n  \"gate\": %d,\n"
                   "  \"root\": %d,\n  \"scale\": \"%s\",\n  \"seed\": %u,\n",
                   kWorldFormatVersion, w.width, w.height, w.bpm, w.gate, w.root, scale_name(w.scale), w.seed);
     s += b;
-    std::snprintf(b, sizeof(b), "  \"sound\": {\"delay_feedback\": %u, \"reverb_return\": %u, \"master\": %u, \"parts\": [",
-                  w.sound.fx[DelayFeedback], w.sound.fx[ReverbReturn], w.sound.master);
+    std::snprintf(b, sizeof(b),
+                  "  \"sound\": {\"delay_mode\": %u, \"delay_time\": %u, \"delay_feedback\": %u, \"delay_tone\": %u, "
+                  "\"delay_level\": %u, \"reverb_decay\": %u, \"reverb_tone\": %u, \"reverb_level\": %u, \"master\": %u, "
+                  "\"parts\": [",
+                  static_cast<unsigned>(w.sound.delay_mode), w.sound.fx[DelayTime], w.sound.fx[DelayFeedback],
+                  w.sound.fx[DelayTone], w.sound.fx[DelayLevel], w.sound.fx[ReverbDecay], w.sound.fx[ReverbTone],
+                  w.sound.fx[ReverbLevel], w.sound.master);
     s += b;
     for (size_t i = 0; i < w.sound.parts.size(); ++i) {
         const PartSettings& p = w.sound.parts[i];
@@ -202,6 +220,18 @@ std::string world_to_json(const World& w) {
             }
             if (c.op == Op::Chord) {
                 std::snprintf(b, sizeof(b), ", \"voicing\": %u", static_cast<unsigned>(c.voicing));
+                s += b;
+            }
+            if (c.op == Op::Drunk) {
+                std::snprintf(b, sizeof(b), ", \"span\": %u", c.span);
+                s += b;
+            }
+            if (c.op == Op::Source) {
+                std::snprintf(b, sizeof(b), ", \"emit\": %d", c.emit);
+                s += b;
+            }
+            if (info(c.op).modulatable && nudgeable(c.op)) {
+                std::snprintf(b, sizeof(b), ", \"nudge\": %u", c.nudge);
                 s += b;
             }
             s += "}";
@@ -279,6 +309,8 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
             if (op_str == info(static_cast<Op>(i)).name) op = static_cast<Op>(i);
         if (version < 4 && op == Op::Control) op = Op::Empty;
         if (version < 5 && op == Op::Chord) op = Op::Empty;
+        if (version < 6 && (op == Op::Meet || op == Op::Switch)) op = Op::Empty;
+        if (version < 8 && op == Op::Drunk) op = Op::Empty;
         if (version == 3 && op_str == "FX") op = Op::Control;
         if (version < 3) op = op_str == "OUTPUT" ? Op::Note : op == Op::Note ? Op::Empty : op;
         if (op == Op::Empty) {
@@ -301,11 +333,17 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
             mount = static_cast<int>(param);
             param = 0;
         }
-        const int max = version == 3 && op == Op::Control ? static_cast<int>(kFxTargetCount) - 1 : in.max;
+        // Before format 9 there were two shared FX targets (feedback, reverb
+        // return) ahead of the part controls; format 3 had only those two.
+        const int max = op != Op::Control || version >= 9 ? in.max
+                        : version == 3                    ? 1
+                                                          : 2 + static_cast<int>(kPartCount) * kPartControlCount - 1;
         if (param < in.min || param > max) {
             err = where + "param " + std::to_string(param) + " out of range for " + in.name;
             return false;
         }
+        if (op == Op::Control && version < 9)
+            param = param == 0 ? static_cast<int>(DelayFeedback) : param == 1 ? static_cast<int>(ReverbLevel) : param - 2 + kFxTargetCount;
         Cell& cell = w.at(static_cast<int>(x), static_cast<int>(y));
         if (cell.op != Op::Empty) {
             err = where + "duplicate cell at " + std::to_string(x) + "," + std::to_string(y);
@@ -339,6 +377,30 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
                 return false;
             }
             cell.voicing = static_cast<ChordVoicing>(voicing);
+        }
+        if (op == Op::Drunk) {
+            long long span;
+            if (!get_int(c, "span", kSpanMin, kSpanMax, span, err)) {
+                err = where + err;
+                return false;
+            }
+            cell.span = static_cast<uint8_t>(span);
+        }
+        if (version >= 7 && op == Op::Source) {
+            long long emit;
+            if (!get_int(c, "emit", kEmitMin, kEmitMax, emit, err)) {
+                err = where + err;
+                return false;
+            }
+            cell.emit = static_cast<int16_t>(emit);
+        }
+        if (version >= 7 && in.modulatable && nudgeable(op)) {
+            long long nudge;
+            if (!get_int(c, "nudge", 0, 1, nudge, err)) {
+                err = where + err;
+                return false;
+            }
+            cell.nudge = static_cast<uint8_t>(nudge);
         }
     }
     out = std::move(w);
@@ -385,6 +447,12 @@ bool load_world(const std::string& path, World& out, std::string& err) {
         return false;
     }
     return world_from_json(json, out, err);
+}
+
+std::string slot_path(const std::string& autosave, int slot) {
+    const std::string ext = ".json", tag = ".slot" + std::to_string(slot + 1) + ext;
+    const bool has_ext = autosave.size() > ext.size() && autosave.compare(autosave.size() - ext.size(), ext.size(), ext) == 0;
+    return (has_ext ? autosave.substr(0, autosave.size() - ext.size()) : autosave) + tag;
 }
 
 } // namespace spore

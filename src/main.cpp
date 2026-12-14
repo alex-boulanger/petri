@@ -80,8 +80,8 @@ int main(int argc, char** argv) {
         cmd = args[0];
         args.erase(args.begin());
     }
-    // gui without a machine restores the autosaved patch; other commands default to "pulse".
-    const std::string name = args.empty() ? (cmd == "gui" ? "" : "pulse") : args[0];
+    // gui without a machine restores the autosaved patch; other commands default to "first".
+    const std::string name = args.empty() ? (cmd == "gui" ? "" : "first") : args[0];
     const std::string extra = args.size() > 1 ? args[1] : "";
     if (cmd == "machines") {
         for (const Machine& m : all) std::printf("%-9s %s\n", m.name.c_str(), m.about.c_str());

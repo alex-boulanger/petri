@@ -1,6 +1,7 @@
 #include "sim.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace spore {
 
@@ -22,6 +23,9 @@ const OpInfo kInfo[kOpCount] = {
     {'~', "DELAY", true, true, 1, 16, 2},
     {'f', "CONTROL", true, false, 0, kControlCount - 1, DelayFeedback},
     {'h', "CHORD", true, false, 1, 16, 1},
+    {'&', "MEET", true, false, 0, kMeetModeCount - 1, MeetSum},
+    {'j', "SWITCH", true, true, 0, 1, 0},
+    {'w', "DRUNK", true, true, 1, 8, 2},
 };
 
 const int kMajor[] = {0, 2, 4, 5, 7, 9, 11};
@@ -60,15 +64,71 @@ int wrapped_degree(int32_t degree, int count) {
 
 const OpInfo& info(Op op) { return kInfo[static_cast<int>(op)]; }
 
+const char* meet_mode_name(int mode) {
+    static const char* names[] = {"SUM", "MAX", "MIN", "DIFF"};
+    return mode >= 0 && mode < kMeetModeCount ? names[mode] : "?";
+}
+
 const char* part_name(Part part) {
     static const char* names[] = {"TONE", "PLUCK", "DRONE", "PERCUSSION"};
     return names[part];
 }
 
 const char* control_name(int target) {
-    static const char* fx[] = {"DELAY FEEDBACK", "REVERB RETURN"};
+    static const char* fx[] = {"DELAY TIME",   "DELAY FEEDBACK", "DELAY TONE", "DELAY LEVEL",
+                               "REVERB DECAY", "REVERB TONE",    "REVERB LEVEL"};
     static const char* part[] = {"LEVEL", "PAN", "FILTER", "DELAY SEND", "REVERB SEND"};
     return target < kFxTargetCount ? fx[target] : part[(target - kFxTargetCount) % kPartControlCount];
+}
+
+int control_group(int target) {
+    if (target < kDelayTargets) return 0;
+    if (target < kFxTargetCount) return 1;
+    return 2 + control_part(target);
+}
+
+int control_group_first(int group) {
+    if (group == 0) return DelayTime;
+    if (group == 1) return ReverbDecay;
+    return part_control(static_cast<Part>(group - 2), Level);
+}
+
+int control_group_size(int group) {
+    if (group == 0) return kDelayTargets;
+    if (group == 1) return kFxTargetCount - kDelayTargets;
+    return kPartControlCount;
+}
+
+const char* control_group_name(int group) {
+    if (group == 0) return "DELAY";
+    if (group == 1) return "REVERB";
+    return part_name(static_cast<Part>(group - 2));
+}
+
+const char* delay_mode_name(DelayMode mode) {
+    static const char* names[] = {"PING-PONG", "STEREO", "TAPE"};
+    return names[static_cast<int>(mode) % kDelayModeCount];
+}
+
+int delay_division(int value) { return (std::clamp(value, 0, 100) * (kDelayDivisionCount - 1) + 50) / 100; }
+
+int delay_division_value(int division) {
+    const int d = std::clamp(division, 0, kDelayDivisionCount - 1);
+    return (d * 100 + (kDelayDivisionCount - 1) / 2) / (kDelayDivisionCount - 1);
+}
+
+float delay_sixteenths(int division) {
+    static const float lengths[kDelayDivisionCount] = {1, 4.0f / 3, 2, 3, 8.0f / 3, 4, 6, 8};
+    return lengths[std::clamp(division, 0, kDelayDivisionCount - 1)];
+}
+
+const char* delay_division_name(int division) {
+    static const char* names[kDelayDivisionCount] = {"1/16", "1/8T", "1/8", "1/8.", "1/4T", "1/4", "1/4.", "1/2"};
+    return names[std::clamp(division, 0, kDelayDivisionCount - 1)];
+}
+
+float reverb_decay_seconds(int value) {
+    return 0.5f * std::pow(40.0f, std::clamp(value, 0, 99) / 99.0f);
 }
 
 Part legacy_part(int channel) {
@@ -126,6 +186,20 @@ int32_t control_map(Op op, int32_t v) {
     return i.min + floor_mod(static_cast<int64_t>(v) - i.min, i.max - i.min + 1);
 }
 
+int32_t nudge_map(Op op, int32_t live, int32_t v) {
+    const OpInfo& i = info(op);
+    return i.min + floor_mod(static_cast<int64_t>(live) + v - i.min, i.max - i.min + 1);
+}
+
+int drunk_start(int span) { return (span - 1) / 2; }
+
+int drunk_fold(int64_t position, int span) {
+    if (span <= 1) return 0;
+    const int period = 2 * (span - 1);
+    const int p = floor_mod(position, period);
+    return p < span ? p : period - p;
+}
+
 int pitch(int32_t degree, int root, Scale scale, int octave) {
     const ScaleSteps steps = scale_steps(scale);
     return 12 * (octave + 1) + root + steps.semitones(wrapped_degree(degree, steps.count));
@@ -160,7 +234,8 @@ bool data_port(const Cell& c, int from) {
     case Op::Empty:
     case Op::Chord:
     case Op::Note: return true;
-    case Op::Turn: return from != c.mount;
+    case Op::Turn:
+    case Op::Meet: return from != c.mount;
     default: return from == opposite(c.mount);
     }
 }
@@ -172,7 +247,7 @@ int branch_heading(const Cell& c) {
 
 bool value_port(const Cell& c, int from) {
     if (!info(c.op).modulatable) return false;
-    if (c.op == Op::Gate) return from == opposite(branch_heading(c));
+    if (c.op == Op::Gate || c.op == Op::Switch) return from == opposite(branch_heading(c));
     return from == left_of(c.mount) || from == right_of(c.mount);
 }
 
@@ -209,7 +284,9 @@ Sim::Sim(World w) : world_(std::move(w)) {
 void Sim::reset_runtime(int x, int y) {
     Runtime& r = rt_[static_cast<size_t>(y * world_.width + x)];
     r = Runtime{};
-    r.param = world_.at(x, y).param;
+    const Cell& c = world_.at(x, y);
+    r.param = c.param;
+    if (c.op == Op::Drunk) r.counter = drunk_start(c.span);
 }
 
 void Sim::reset() {
@@ -268,7 +345,7 @@ bool Sim::apply(const Edit& e, std::vector<Pulse>* injections) {
         c.mount = static_cast<uint8_t>((c.mount + 1) & 3);
         return true;
     case Edit::Option:
-        if (!plays_notes(c.op) && c.op != Op::Gate) return false;
+        if (!plays_notes(c.op) && c.op != Op::Gate && c.op != Op::Switch && c.op != Op::Meet) return false;
         c.option ^= 1;
         return true;
     case Edit::Param: {
@@ -299,18 +376,15 @@ bool Sim::apply(const Edit& e, std::vector<Pulse>* injections) {
         return true;
     case Edit::ControlDestination: {
         if (c.op != Op::Control) return false;
-        const int group = c.param < kFxTargetCount ? 0 : control_part(c.param) + 1;
-        const int next = floor_mod(static_cast<int64_t>(group) + e.value, kPartCount + 1);
-        c.param = next ? part_control(static_cast<Part>(next - 1), Level) : static_cast<int>(DelayFeedback);
+        c.param = control_group_first(floor_mod(static_cast<int64_t>(control_group(c.param)) + e.value, kControlGroupCount));
         r.param = c.param;
         return true;
     }
     case Edit::ControlParameter: {
         if (c.op != Op::Control) return false;
-        const bool shared = c.param < kFxTargetCount;
-        const int first = shared ? 0 : part_control(control_part(c.param), Level);
-        const int count = shared ? static_cast<int>(kFxTargetCount) : static_cast<int>(kPartControlCount);
-        c.param = first + floor_mod(static_cast<int64_t>(c.param) - first + e.value, count);
+        const int group = control_group(c.param);
+        const int first = control_group_first(group);
+        c.param = first + floor_mod(static_cast<int64_t>(c.param) - first + e.value, control_group_size(group));
         r.param = c.param;
         return true;
     }
@@ -330,7 +404,20 @@ bool Sim::apply(const Edit& e, std::vector<Pulse>* injections) {
         return true;
     case Edit::Inject:
         if (!injections) return false;
-        injections->push_back({e.x, e.y, static_cast<uint8_t>(e.value & 3), 0});
+        injections->push_back({e.x, e.y, static_cast<uint8_t>(e.value & 3), e.pulse});
+        return true;
+    case Edit::Emit:
+        if (c.op != Op::Source) return false;
+        c.emit = static_cast<int16_t>(std::clamp<int64_t>(static_cast<int64_t>(c.emit) + e.value, kEmitMin, kEmitMax));
+        return true;
+    case Edit::Span:
+        if (c.op != Op::Drunk) return false;
+        c.span = static_cast<uint8_t>(std::clamp<int64_t>(static_cast<int64_t>(c.span) + e.value, kSpanMin, kSpanMax));
+        r.counter = std::min<int32_t>(r.counter, c.span - 1);
+        return true;
+    case Edit::Nudge:
+        if (!i.modulatable || !nudgeable(c.op)) return false;
+        c.nudge ^= 1;
         return true;
     }
     return false;
@@ -392,7 +479,12 @@ TickResult Sim::step(bool internal_audio) {
         for (int side = 0; side < 4; ++side) {
             const size_t slot = c * 4 + static_cast<size_t>(side);
             if (arrival_[slot] < 0 || !value_port(cell, side)) continue;
-            rt_[c].param = control_map(cell.op, arrivals_[static_cast<size_t>(arrival_[slot])].value);
+            // SWITCH toggles whatever the value; every other operator takes it.
+            // NUDGE adds to the live value; SET replaces it.
+            const int16_t v = arrivals_[static_cast<size_t>(arrival_[slot])].value;
+            if (cell.op == Op::Switch) rt_[c].param ^= 1;
+            else if (cell.nudge) rt_[c].param = nudge_map(cell.op, rt_[c].param, v);
+            else rt_[c].param = control_map(cell.op, v);
             if (cell.op == Op::Count) rt_[c].counter %= rt_[c].param;
             rt_[c].control_tick = tick_;
         }
@@ -438,6 +530,9 @@ TickResult Sim::step(bool internal_audio) {
         Runtime& r = rt_[c];
         bool turned = false;
         int16_t turn_value = 0;
+        int met = 0; // MEET: data arrivals this tick and their running combination
+        int64_t meet_sum = 0;
+        int16_t meet_max = 0, meet_min = 0;
         for (int side = 0; side < 4; ++side) {
             const size_t slot = c * 4 + static_cast<size_t>(side);
             if (arrival_[slot] < 0 || !data_port(cell, side)) continue;
@@ -471,6 +566,14 @@ TickResult Sim::step(bool internal_audio) {
                 if (++r.hits % static_cast<uint64_t>(r.param) == 0) emit(c, h, v);
                 break;
             case Op::Random: emit(c, h, static_cast<int32_t>(random_below(static_cast<uint32_t>(r.param)))); break;
+            case Op::Drunk: {
+                // One step of -N..N, reflected at the span's ends; the walk
+                // rides on the incoming value.
+                const int64_t step = static_cast<int64_t>(random_below(static_cast<uint32_t>(2 * r.param + 1))) - r.param;
+                r.counter = drunk_fold(static_cast<int64_t>(r.counter) + step, cell.span);
+                emit(c, h, saturate(static_cast<int64_t>(v) + r.counter));
+                break;
+            }
             case Op::Note:
                 r.note = static_cast<uint8_t>(pitch(v, world_.root, world_.scale, cell.octave));
                 request_note({static_cast<uint8_t>(cell.param - 1), r.note, cell.part, cell.length,
@@ -497,6 +600,13 @@ TickResult Sim::step(bool internal_audio) {
                 emit(c, h, v);
                 break;
             case Op::Gate: emit(c, v >= r.param ? h : branch_heading(cell), v); break;
+            case Op::Switch: emit(c, r.param ? branch_heading(cell) : h, v); break;
+            case Op::Meet:
+                meet_sum += v;
+                meet_max = met ? std::max(meet_max, v) : v;
+                meet_min = met ? std::min(meet_min, v) : v;
+                ++met;
+                break;
             case Op::Chance:
                 if (random_below(100) < static_cast<uint32_t>(r.param)) emit(c, h, v);
                 break;
@@ -520,13 +630,21 @@ TickResult Sim::step(bool internal_audio) {
             }
         }
         if (turned) emit(c, cell.mount, turn_value);
+        if (met >= (cell.option ? 2 : 1)) {
+            switch (r.param) {
+            case MeetMax: emit(c, cell.mount, meet_max); break;
+            case MeetMin: emit(c, cell.mount, meet_min); break;
+            case MeetDiff: emit(c, cell.mount, saturate(static_cast<int64_t>(meet_max) - meet_min)); break;
+            default: emit(c, cell.mount, saturate(meet_sum)); break;
+            }
+        }
     }
     for (size_t c = 0; c < world_.cells.size(); ++c) {
         const Cell& cell = world_.cells[c];
         Runtime& r = rt_[c];
         if (cell.op == Op::Source && tick_ % static_cast<uint64_t>(r.param) == 0) {
             r.active_tick = tick_;
-            emit(c, cell.mount, 0);
+            emit(c, cell.mount, cell.emit);
         }
     }
 

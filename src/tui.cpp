@@ -224,9 +224,10 @@ private:
             }
         }
 
-        const char* glyphs = "s>t y+*%#/ro=?~fh";
+        const char* glyphs = "s>t y+*%#/ro=?~fh&jw";
         const Op ops[] = {Op::Source, Op::Turn,  Op::Turn,   Op::Empty, Op::Fork,  Op::Add,  Op::Mult, Op::Mod,
-                          Op::Count,  Op::Every, Op::Random, Op::Note, Op::Gate, Op::Chance, Op::Delay, Op::Control, Op::Chord};
+                          Op::Count,  Op::Every, Op::Random, Op::Note, Op::Gate, Op::Chance, Op::Delay, Op::Control, Op::Chord,
+                          Op::Meet,   Op::Switch, Op::Drunk};
         for (int i = 0; glyphs[i]; ++i) {
             if (k == glyphs[i] && ops[i] != Op::Empty) {
                 if (cell.op != Op::Empty) {
@@ -261,9 +262,24 @@ private:
             edit(Edit::Param, k == '[' ? -1 : k == ']' ? 1 : k == '{' ? -10 : 10);
             break;
         case 'k':
-            if (!plays_notes(cell.op) && cell.op != Op::Gate) break;
+            if (!plays_notes(cell.op) && cell.op != Op::Gate && cell.op != Op::Switch && cell.op != Op::Meet) break;
             remember({{cx_, cy_}});
             edit(Edit::Option);
+            break;
+        case 'm':
+            if (!info(cell.op).modulatable || !nudgeable(cell.op)) break;
+            remember({{cx_, cy_}});
+            edit(Edit::Nudge);
+            break;
+        case ',': case '.':
+            if (cell.op != Op::Drunk) break;
+            remember({{cx_, cy_}});
+            edit(Edit::Span, k == ',' ? -1 : 1);
+            break;
+        case 'p': case 'P':
+            if (cell.op != Op::Source) break;
+            remember({{cx_, cy_}}, true);
+            edit(Edit::Emit, k == 'p' ? -1 : 1);
             break;
         case 'e': case 'E':
             if (!plays_notes(cell.op)) break;
@@ -381,7 +397,7 @@ private:
         if (c.op == Op::Source) {
             std::snprintf(b, sizeof(b), " out %c", kDirName[c.mount]);
             s += b;
-        } else if (c.op == Op::Turn) {
+        } else if (c.op == Op::Turn || c.op == Op::Meet) {
             std::snprintf(b, sizeof(b), " data from any side -> %c", kDirName[c.mount]);
             s += b;
         } else if (plays_notes(c.op)) {
@@ -390,8 +406,13 @@ private:
             std::snprintf(b, sizeof(b), " data %c->%c", kDirName[opposite(c.mount)], kDirName[c.mount]);
             s += b;
         }
+        if (c.op == Op::Source && c.emit) {
+            std::snprintf(b, sizeof(b), " emits %d", c.emit);
+            s += b;
+        }
+        if (c.nudge) s += "  nudge";
         if (in.modulatable)
-            s += c.op == Op::Gate ? std::string("  value from ") + kDirName[opposite(branch_heading(c))]
+            s += c.op == Op::Gate || c.op == Op::Switch ? std::string("  value from ") + kDirName[opposite(branch_heading(c))]
                                   : std::string("  value from either side");
         switch (c.op) {
         case Op::Turn: break;
@@ -401,6 +422,16 @@ private:
             s += b;
             break;
         case Op::Count: std::snprintf(b, sizeof(b), "  counter %d", r.counter); s += b; break;
+        case Op::Drunk:
+            std::snprintf(b, sizeof(b), "  step %d (live %d) at %d of %d", c.param, r.param, r.counter, c.span);
+            s += b;
+            break;
+        case Op::Meet: s += std::string("  ") + meet_mode_name(c.param) + (c.option ? "  need 2" : "  need 1"); break;
+        case Op::Switch:
+            std::snprintf(b, sizeof(b), "  %s (live %s) else %c", c.param ? "branch" : "fwd", r.param ? "branch" : "fwd",
+                          c.option ? 'L' : 'R');
+            s += b;
+            break;
         case Op::Chord:
         case Op::Note:
             std::snprintf(b, sizeof(b), "  ch %d  oct %d", c.param, c.octave);

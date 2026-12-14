@@ -39,13 +39,13 @@ run: host
 gui: host
 	SPORE_THEME="$(THEME)" ./build/host/spore gui $(MACHINE) $(if $(MOCK),--mock)
 
-build/host/spore-test: $(CORE) tests/test.cpp $(HEADERS)
+build/host/spore-test: $(CORE) tests/test.cpp tests/fixtures.hpp $(HEADERS)
 	@mkdir -p build/host
-	$(CXX) $(CXXFLAGS) -Isrc $(CORE) tests/test.cpp -o $@
+	$(CXX) $(CXXFLAGS) -Isrc -Itests $(CORE) tests/test.cpp -o $@
 
 test: build/host/spore-test host
 	./build/host/spore-test
-	./build/host/spore trace feedback 400 > /dev/null
+	./build/host/spore trace meet 400 > /dev/null
 
 mac-bridge: build/host/mac-midi-bridge
 
@@ -75,7 +75,7 @@ brick:
 	docker run --rm -v "$(CURDIR):/work" -w /work $(TOOLCHAIN_IMAGE) sh -ec '\
 	  mkdir -p build/brick; \
 	  "$$CXX" $(CXXFLAGS) $(VERSION_FLAG) -pthread -DSPORE_TARGET $$(pkg-config --cflags sdl2 alsa) $(APP) src/transport_brick.cpp -o build/brick/spore $$(pkg-config --libs sdl2 alsa); \
-	  "$$CXX" $(CXXFLAGS) -Isrc $(CORE) tests/test.cpp -o build/brick/spore-test'
+	  "$$CXX" $(CXXFLAGS) -Isrc -Itests $(CORE) tests/test.cpp -o build/brick/spore-test'
 	file build/brick/spore
 
 pak: brick

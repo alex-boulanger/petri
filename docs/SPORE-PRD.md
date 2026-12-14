@@ -178,3 +178,21 @@ Do not add a synth, a network protocol beyond the existing bridge, autonomous ce
 
 **v0.5 (2026-11-29)**
 - §6: autosave and restore-on-boot implemented (format_version 1); named save/load slots deferred. Default first-launch world is the minimal `pulse` machine instead of `starter`.
+
+**v0.6 (2026-12-11)**
+- [ADR 0002](adr/0002-pulse-interaction-operators.md) adds MEET (same-tick combination of up to three data pulses) and SWITCH (a rail switch flipped by its value input). The §8 sentence against new operators no longer applies to them; further operators need their own ADR.
+- §7's reference machines are superseded: the MENU load list is `first`, `meet` and `switch`, and the former machines are test fixtures in `tests/fixtures.hpp`.
+- Patch format v6.
+
+**v0.7 (2026-12-11)**
+- [ADR 0003](adr/0003-nudge-emit-aim.md): SOURCE emit value, SET/NUDGE value inputs, aim with a value. §3's "emit value 0" and the injection value 0 in the tick contract become the authored or chosen value. Patch format v7.
+
+**v0.8 (2026-12-11)**
+- [ADR 0004](adr/0004-drunk-and-grouped-popup.md): DRUNK (random walk) and the operator popup grouped by use. The machine list adds `drunk`. Patch format v8.
+
+**v0.9 (2026-12-11)**
+- [ADR 0005](adr/0005-effects-and-mixer-pages.md): plate reverb with freeze, delay modes and synced time, a transparent output limiter, seven shared CONTROL targets, MIX / SOUND / FX / SETTINGS menu entries and solo. `stress` returns to the load list. Patch format v9.
+
+**v0.10 (2026-12-14)**
+- [ADR 0006](adr/0006-save-slots.md): eight save slots. MENU → PATCHES replaces LOAD. This settles §6's deferred slots.
+- [ADR 0007](adr/0007-one-scale-four-values.md), accepted but not built: one 0–Z scale for every value and four values per pulse.

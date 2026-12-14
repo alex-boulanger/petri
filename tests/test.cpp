@@ -3,7 +3,7 @@
 
 #include "audio.hpp"
 #include "device_volume.hpp"
-#include "machines.hpp"
+#include "fixtures.hpp"
 #include "midi_out.hpp"
 #include "player.hpp"
 #include "sim.hpp"
@@ -39,8 +39,19 @@ static int failures = 0, checks = 0;
 
 namespace {
 
+// Rewrites a current save as an older format: the version, and the shared FX
+// keys from before ADR 0005.
+std::string legacy_json(std::string json, int version) {
+    const std::string tag = "\"format_version\": " + std::to_string(kWorldFormatVersion);
+    json.replace(json.find(tag), tag.size(), "\"format_version\": " + std::to_string(version));
+    const size_t from = json.find("\"delay_mode\"");
+    const size_t to = json.find("\"master\"");
+    json.replace(from, to - from, "\"delay_feedback\": 38, \"reverb_return\": 45, ");
+    return json;
+}
+
 const Machine& machine(const char* name) {
-    static const auto all = machines();
+    static const auto all = fixtures();
     return *find_machine(all, name);
 }
 
@@ -170,6 +181,437 @@ void test_chord() {
     EQ(batch.notes.size(), 6);
     EQ(batch.dropped_notes, 3);
     CHECK(pulse_at(limited, 1, 2, E));
+}
+
+// Pulses leaving (x, y) this tick.
+std::vector<Pulse> pulses_from(const Sim& sim, int x, int y) {
+    std::vector<Pulse> out;
+    for (const Pulse& p : sim.pulses())
+        if (p.x == x && p.y == y) out.push_back(p);
+    return out;
+}
+
+// MEET at (2, 2) facing E. Each enabled side gets a pulse on tick 2 through
+// an ADD: 5 from the west (back), 3 from the north, -2 from the south.
+Sim meet_world(int mode, int need, bool west, bool north, bool south, bool front = false) {
+    World w(5, 5);
+    w.set(2, 2, Op::Meet, E, mode, 4, need == 2);
+    if (west) w.set(0, 2, Op::Source, E, 64), w.set(1, 2, Op::Add, E, 5);
+    if (north) w.set(2, 0, Op::Source, S, 64), w.set(2, 1, Op::Add, S, 3);
+    if (south) w.set(2, 4, Op::Source, N, 64), w.set(2, 3, Op::Add, N, -2);
+    if (front) w.set(4, 2, Op::Source, W, 64), w.set(3, 2, Op::Add, W, 9);
+    Sim sim(w);
+    run(sim, 3);
+    return sim;
+}
+
+void test_meet() {
+    // Ports: data from every side but the front; no value inputs.
+    Cell m = make_cell(Op::Meet);
+    CHECK(data_port(m, W) && data_port(m, N) && data_port(m, S) && !data_port(m, E));
+    for (int side = 0; side < 4; ++side) CHECK(!value_port(m, side));
+
+    const int want[kMeetModeCount] = {6, 5, -2, 7}; // SUM, MAX, MIN, DIFF of {5, 3, -2}
+    for (int mode = 0; mode < kMeetModeCount; ++mode) {
+        const Sim sim = meet_world(mode, 1, true, true, true);
+        const auto out = pulses_from(sim, 2, 2);
+        EQ(out.size(), 1); // one pulse, forward
+        if (out.size() == 1) {
+            EQ(out[0].heading, E);
+            EQ(out[0].value, want[mode]);
+        }
+    }
+    // Two arrivals; DIFF is |a - b|.
+    {
+        const auto out = pulses_from(meet_world(MeetDiff, 1, false, true, true), 2, 2);
+        EQ(out.size(), 1);
+        if (!out.empty()) EQ(out[0].value, 5);
+    }
+    // A lone pulse passes under NEED 1 (DIFF of one value is 0) and is consumed under NEED 2.
+    for (int mode = 0; mode < kMeetModeCount; ++mode) {
+        const auto out = pulses_from(meet_world(mode, 1, true, false, false), 2, 2);
+        EQ(out.size(), 1);
+        if (!out.empty()) EQ(out[0].value, mode == MeetDiff ? 0 : 5);
+        CHECK(pulses_from(meet_world(mode, 2, true, false, false), 2, 2).empty());
+    }
+    {
+        const auto out = pulses_from(meet_world(MeetSum, 2, true, false, true), 2, 2);
+        EQ(out.size(), 1);
+        if (!out.empty()) EQ(out[0].value, 3);
+    }
+    // The front discards: it neither passes nor counts towards NEED 2.
+    CHECK(pulses_from(meet_world(MeetSum, 1, false, false, false, true), 2, 2).empty());
+    CHECK(pulses_from(meet_world(MeetSum, 2, true, false, false, true), 2, 2).empty());
+
+    // SUM saturates: 0 + 127, x16, x16 = 32512 on two sides.
+    {
+        World w(6, 6);
+        w.set(4, 4, Op::Meet, E, MeetSum);
+        w.set(0, 4, Op::Source, E, 64), w.set(1, 4, Op::Add, E, 127);
+        w.set(2, 4, Op::Mult, E, 16), w.set(3, 4, Op::Mult, E, 16);
+        w.set(4, 0, Op::Source, S, 64), w.set(4, 1, Op::Add, S, 127);
+        w.set(4, 2, Op::Mult, S, 16), w.set(4, 3, Op::Mult, S, 16);
+        Sim sim(w);
+        run(sim, 5);
+        const auto out = pulses_from(sim, 4, 4);
+        EQ(out.size(), 1);
+        if (!out.empty()) EQ(out[0].value, 32767);
+    }
+
+    // Coincidence: periods 3 and 4 meet once every 12 ticks under NEED 2.
+    {
+        World w(5, 5);
+        w.set(0, 2, Op::Source, E, 3);
+        w.set(2, 0, Op::Source, S, 4);
+        w.set(2, 2, Op::Meet, E, MeetSum, 4, 1);
+        w.set(4, 2, Op::Note, E, 1);
+        Sim sim(w);
+        const auto notes = run(sim, 62);
+        EQ(notes.size(), 5);
+        for (size_t i = 0; i < notes.size(); ++i) EQ(notes[i].tick, 4 + 12 * i);
+    }
+
+    // Editing: mode clamps to 0-3, NEED toggles, X rotates.
+    {
+        World w(3, 3);
+        w.set(1, 1, Op::Meet, E);
+        Sim sim(w);
+        CHECK(sim.apply_now(at(Edit::Param, 1, 1, 10)));
+        EQ(sim.world().at(1, 1).param, MeetDiff);
+        CHECK(sim.apply_now(at(Edit::Option, 1, 1)));
+        EQ(sim.world().at(1, 1).option, 1);
+        CHECK(sim.apply_now(at(Edit::Rotate, 1, 1)));
+        EQ(sim.world().at(1, 1).mount, S);
+        CHECK(std::string(meet_mode_name(MeetDiff)) == "DIFF");
+    }
+}
+
+void test_switch() {
+    // Ports: data from behind; the value input is opposite the branch, like GATE.
+    Cell c = make_cell(Op::Switch);
+    CHECK(data_port(c, W) && !data_port(c, N) && !data_port(c, S) && !data_port(c, E));
+    CHECK(value_port(c, N) && !value_port(c, S));
+    c.option = 1;
+    CHECK(value_port(c, S) && !value_port(c, N));
+    EQ(branch_heading(c), N);
+
+    // Authored position: forward, or the branch.
+    {
+        World w(5, 5);
+        w.set(0, 2, Op::Source, E, 1);
+        w.set(2, 2, Op::Switch, E, 0);
+        Sim fwd(w);
+        run(fwd, 3);
+        CHECK(pulse_at(fwd, 2, 2, E) && !pulse_at(fwd, 2, 2, S));
+        w.at(2, 2).param = 1;
+        Sim branch(w);
+        run(branch, 3);
+        CHECK(pulse_at(branch, 2, 2, S) && !pulse_at(branch, 2, 2, E));
+    }
+
+    // A toggle and a data pulse on the same tick: the data takes the new way.
+    // The value is irrelevant: a raw SOURCE 0 flips it.
+    World w(5, 5);
+    w.set(0, 2, Op::Source, E, 64);
+    w.set(2, 0, Op::Source, S, 64); // reaches the north value input on tick 2
+    w.set(2, 2, Op::Switch, E, 0);
+    {
+        Sim sim(w);
+        run(sim, 3);
+        EQ(sim.runtime(2, 2).param, 1);
+        EQ(sim.world().at(2, 2).param, 0); // authored position unchanged
+        CHECK(pulse_at(sim, 2, 2, S) && !pulse_at(sim, 2, 2, E));
+        sim.panic(); // keeps live values
+        EQ(sim.runtime(2, 2).param, 1);
+        sim.reset(); // restores the authored position
+        EQ(sim.runtime(2, 2).param, 0);
+    }
+    // ELSE L: the branch moves north and the value input south, so the
+    // northern SOURCE now hits the branch side and is discarded.
+    {
+        World left = w;
+        left.at(2, 2).option = 1;
+        Sim sim(left);
+        run(sim, 3);
+        EQ(sim.runtime(2, 2).param, 0);
+        CHECK(pulse_at(sim, 2, 2, E));
+        left.set(2, 4, Op::Source, N, 64);
+        Sim south(left);
+        run(south, 3);
+        EQ(south.runtime(2, 2).param, 1);
+        CHECK(pulse_at(south, 2, 2, N));
+    }
+    // A toggle every tick alternates the route every tick.
+    {
+        World every(5, 5);
+        every.set(0, 2, Op::Source, E, 1);
+        every.set(2, 1, Op::Source, S, 1);
+        every.set(2, 2, Op::Switch, E, 0);
+        Sim sim(every);
+        run(sim, 2);
+        int last = -1;
+        for (int t = 0; t < 10; ++t) {
+            sim.step();
+            const auto out = pulses_from(sim, 2, 2);
+            EQ(out.size(), 1);
+            if (out.size() != 1) continue;
+            CHECK(out[0].heading == E || out[0].heading == S);
+            CHECK(out[0].heading != last);
+            last = out[0].heading;
+        }
+    }
+    // Editing: L1/R1 set the authored and live position together, clamped.
+    {
+        Sim sim(w);
+        CHECK(sim.apply_now(at(Edit::Param, 2, 2, 5)));
+        EQ(sim.world().at(2, 2).param, 1);
+        EQ(sim.runtime(2, 2).param, 1);
+        CHECK(sim.apply_now(at(Edit::Param, 2, 2, -1)));
+        EQ(sim.runtime(2, 2).param, 0);
+        CHECK(sim.apply_now(at(Edit::Option, 2, 2)));
+        CHECK(sim.apply_now(at(Edit::Rotate, 2, 2)));
+    }
+}
+
+void test_new_machines() {
+    // The load list: `first` is the default and `stress` last; `meet` plays its NEED 2 hit every
+    // 12 ticks; both routes of `switch` play.
+    const auto all = machines();
+    CHECK(all.size() == 5 && all[0].name == "first" && all[4].name == "stress");
+    {
+        Sim sim(find_machine(all, "meet")->world);
+        int hits = 0;
+        uint64_t first = 0, last = 0;
+        for (const NoteAt& n : run(sim, 120))
+            if (n.note.channel == 9) {
+                if (!hits++) first = n.tick;
+                last = n.tick;
+            }
+        EQ(hits, 10);
+        EQ(last - first, 12 * 9);
+    }
+    {
+        Sim sim(find_machine(all, "switch")->world);
+        std::set<int> channels;
+        for (const NoteAt& n : run(sim, 200)) channels.insert(n.note.channel);
+        CHECK((channels == std::set<int>{0, 1, 2, 9}));
+    }
+    for (const Machine& m : all) {
+        World back;
+        std::string err;
+        CHECK(world_from_json(world_to_json(m.world), back, err));
+        CHECK(world_to_json(back) == world_to_json(m.world));
+    }
+}
+
+void test_nudge_and_emit() {
+    // NUDGE wraps the sum into the parameter's range, without SET's 0 -> min rule.
+    EQ(nudge_map(Op::Add, 120, 10), -125);
+    EQ(nudge_map(Op::Add, 5, -3), 2);
+    EQ(nudge_map(Op::Source, 4, 0), 4);
+    EQ(nudge_map(Op::Source, 64, 1), 1);
+    EQ(nudge_map(Op::Mod, 1, -1), 128);
+
+    // SOURCE emits its authored value.
+    {
+        World w(6, 3);
+        w.set(0, 1, Op::Source, E, 4);
+        w.set(2, 1, Op::Note, E, 1);
+        Sim sim(w);
+        CHECK(sim.apply_now(at(Edit::Emit, 0, 1, 2)));
+        EQ(sim.world().at(0, 1).emit, 2);
+        const auto notes = run(sim, 3);
+        EQ(notes.size(), 1);
+        if (!notes.empty()) EQ(notes[0].note.pitch, pitch(2, 0, Scale::Minor, 4));
+        CHECK(sim.apply_now(at(Edit::Emit, 0, 1, 1000)));
+        EQ(sim.world().at(0, 1).emit, kEmitMax);
+        CHECK(sim.apply_now(at(Edit::Emit, 0, 1, -1000)));
+        EQ(sim.world().at(0, 1).emit, kEmitMin);
+        CHECK(!sim.apply_now(at(Edit::Emit, 2, 1, 1))); // only SOURCE emits
+    }
+
+    // NUDGE accumulates: a SOURCE emitting 1 into ADD's side raises it by 1 each hit.
+    World w(5, 5);
+    w.set(0, 2, Op::Source, E, 4);
+    w.set(2, 0, Op::Source, S, 4); // reaches the north value input on ticks 2, 6, 10...
+    w.at(2, 0).emit = 1;
+    w.set(2, 2, Op::Add, E, 0);
+    w.at(2, 2).nudge = 1;
+    {
+        Sim sim(w);
+        for (int hit = 1; hit <= 5; ++hit) {
+            run(sim, 4);
+            EQ(sim.runtime(2, 2).param, hit);
+        }
+        EQ(sim.world().at(2, 2).param, 0); // authored value unchanged
+        sim.reset();
+        EQ(sim.runtime(2, 2).param, 0);
+        // The same patch under SET holds the value at 1.
+        World set = w;
+        set.at(2, 2).nudge = 0;
+        Sim held(set);
+        run(held, 20);
+        EQ(held.runtime(2, 2).param, 1);
+        // A raw 0 nudges nothing.
+        World zero = w;
+        zero.at(2, 0).emit = 0;
+        Sim still(zero);
+        run(still, 20);
+        EQ(still.runtime(2, 2).param, 0);
+    }
+    // NUDGE keeps COUNT's counter below its live limit.
+    {
+        World c = w;
+        c.set(2, 2, Op::Count, E, 3);
+        c.at(2, 2).nudge = 1;
+        c.at(2, 0).emit = -1;
+        Sim sim(c);
+        for (int t = 0; t < 40; ++t) {
+            sim.step();
+            CHECK(sim.runtime(2, 2).counter < sim.runtime(2, 2).param);
+        }
+    }
+    // Which operators take NUDGE.
+    {
+        World e(6, 1);
+        e.set(0, 0, Op::Add);
+        e.set(1, 0, Op::Switch);
+        e.set(2, 0, Op::Note);
+        e.set(3, 0, Op::Fork);
+        e.set(4, 0, Op::Gate);
+        e.set(5, 0, Op::Source);
+        Sim sim(e);
+        CHECK(sim.apply_now(at(Edit::Nudge, 0, 0)));
+        EQ(sim.world().at(0, 0).nudge, 1);
+        CHECK(!sim.apply_now(at(Edit::Nudge, 1, 0))); // SWITCH toggles instead
+        CHECK(!sim.apply_now(at(Edit::Nudge, 2, 0)));
+        CHECK(!sim.apply_now(at(Edit::Nudge, 3, 0)));
+        CHECK(sim.apply_now(at(Edit::Nudge, 4, 0)));
+        CHECK(sim.apply_now(at(Edit::Nudge, 5, 0)));
+    }
+
+    // An injection carries the chosen value.
+    {
+        World i(5, 3);
+        i.set(3, 1, Op::Note, E, 1);
+        Sim sim(i);
+        Edit e = inject(1, 1, E);
+        e.pulse = -3;
+        CHECK(sim.queue(e));
+        sim.step();
+        CHECK(pulse_at(sim, 2, 1, E));
+        const TickResult r = sim.step();
+        EQ(r.notes.size(), 1);
+        if (!r.notes.empty()) EQ(r.notes[0].pitch, pitch(-3, 0, Scale::Minor, 4));
+    }
+
+    // Save: v7 round-trips both fields; v6 patches load with SET and emit 0;
+    // a v7 patch without them is rejected.
+    {
+        World s2; // patches are 16x12 or 64x48
+        s2.set(0, 2, Op::Source, E, 4);
+        s2.set(2, 0, Op::Source, S, 4);
+        s2.at(2, 0).emit = 1;
+        s2.set(2, 2, Op::Add, E, 0);
+        s2.at(2, 2).nudge = 1;
+        s2.at(0, 2).emit = -7;
+        s2.set(4, 4, Op::Gate, E, 2);
+        World back;
+        std::string err;
+        const std::string json = world_to_json(s2);
+        CHECK(world_from_json(json, back, err));
+        EQ(back.at(0, 2).emit, -7);
+        EQ(back.at(2, 0).emit, 1);
+        EQ(back.at(2, 2).nudge, 1);
+        EQ(back.at(4, 4).nudge, 0);
+        CHECK(world_to_json(back) == json);
+        std::string v6 = json;
+        v6 = legacy_json(v6, 6);
+        CHECK(world_from_json(v6, back, err));
+        EQ(back.at(0, 2).emit, 0);
+        EQ(back.at(2, 2).nudge, 0);
+        std::string missing = json;
+        missing.replace(missing.find(", \"nudge\": 1"), 12, "");
+        CHECK(!world_from_json(missing, back, err));
+        std::string wide = json;
+        wide.replace(wide.find("\"emit\": -7"), 10, "\"emit\": 300");
+        CHECK(!world_from_json(wide, back, err));
+    }
+}
+
+void test_drunk() {
+    // Reflection keeps the walk inside 0..span-1.
+    EQ(drunk_fold(-1, 8), 1);
+    EQ(drunk_fold(8, 8), 6);
+    EQ(drunk_fold(20, 8), 6);
+    EQ(drunk_fold(-15, 8), 1);
+    EQ(drunk_fold(5, 1), 0);
+    EQ(drunk_start(8), 3);
+    Cell d = make_cell(Op::Drunk);
+    EQ(d.span, kSpanDefault);
+    CHECK(data_port(d, W) && value_port(d, N) && value_port(d, S));
+
+    // Each step moves at most N, the walk stays in its span, rides on the
+    // incoming value, and visits the whole span.
+    World w(5, 3);
+    w.set(0, 1, Op::Source, E, 1);
+    w.at(0, 1).emit = 10;
+    w.set(1, 1, Op::Drunk, E, 2);
+    Sim sim(w);
+    EQ(sim.runtime(1, 1).counter, 3);
+    int last = 3;
+    std::set<int> seen;
+    for (int t = 0; t < 400; ++t) {
+        sim.step();
+        const int pos = sim.runtime(1, 1).counter;
+        CHECK(pos >= 0 && pos < 8);
+        CHECK(std::abs(pos - last) <= 2);
+        last = pos;
+        seen.insert(pos);
+        for (const Pulse& p : sim.pulses())
+            if (p.x == 1 && p.y == 1) EQ(p.value, 10 + pos);
+    }
+    EQ(seen.size(), 8);
+    // Deterministic: the same world walks the same way.
+    Sim a(w), b(w);
+    uint64_t ha = 0, hb = 0;
+    for (int t = 0; t < 200; ++t) {
+        a.step();
+        b.step();
+        ha = ha * 31 + static_cast<uint64_t>(a.runtime(1, 1).counter);
+        hb = hb * 31 + static_cast<uint64_t>(b.runtime(1, 1).counter);
+    }
+    EQ(ha, hb);
+    // Reset returns to the middle; SPAN clamps and pulls the position in.
+    sim.reset();
+    EQ(sim.runtime(1, 1).counter, 3);
+    CHECK(sim.apply_now(at(Edit::Span, 1, 1, -100)));
+    EQ(sim.world().at(1, 1).span, kSpanMin);
+    EQ(sim.runtime(1, 1).counter, 0);
+    CHECK(sim.apply_now(at(Edit::Span, 1, 1, 100)));
+    EQ(sim.world().at(1, 1).span, kSpanMax);
+    CHECK(!sim.apply_now(at(Edit::Span, 0, 1, 1)));
+    // Step 1..8; a side value sets it like any parameter.
+    CHECK(sim.apply_now(at(Edit::Param, 1, 1, 100)));
+    EQ(sim.world().at(1, 1).param, 8);
+    EQ(control_map(Op::Drunk, 0), 8);
+
+    // Save: span round-trips; before version 8 DRUNK is unknown.
+    World s2;
+    s2.set(3, 3, Op::Drunk, E, 5);
+    s2.at(3, 3).span = 13;
+    World back;
+    std::string err;
+    const std::string json = world_to_json(s2);
+    CHECK(world_from_json(json, back, err));
+    EQ(back.at(3, 3).span, 13);
+    EQ(back.at(3, 3).param, 5);
+    std::string old = json;
+    old = legacy_json(old, 7);
+    CHECK(!world_from_json(old, back, err));
+    std::string wide = json;
+    wide.replace(wide.find("\"span\": 13"), 10, "\"span\": 33");
+    CHECK(!world_from_json(wide, back, err));
 }
 
 void test_pulse_machine() {
@@ -738,7 +1180,7 @@ void test_groovebox_grid() {
     }
     const TickResult fx_tick = sim.step(true);
     EQ(fx_tick.controls[DelayFeedback], 0); // last row wins and -17 clamps to zero
-    EQ(fx_tick.controls[ReverbReturn], -1);
+    EQ(fx_tick.controls[ReverbLevel], -1);
     CHECK(pulse_at(sim, 2, 0, E));
     const TickResult next = sim.step(true);
     EQ(next.notes.size(), 2);
@@ -901,11 +1343,11 @@ void test_audio() {
 
     wet.parts[Tone].delay = 0;
     wet.parts[Tone].reverb = 100;
-    wet.fx[ReverbReturn] = 100;
+    wet.fx[ReverbLevel] = 100;
     CHECK(audio.submit(wet, 120, 10, &hit));
     render_peak(audio, 30);
     const float room_tail = render_peak(audio, 12);
-    wet.fx[ReverbReturn] = 0;
+    wet.fx[ReverbLevel] = 0;
     audio.silence(true);
     CHECK(audio.submit(wet, 120, 10, &hit));
     render_peak(audio, 30);
@@ -922,12 +1364,165 @@ void test_audio() {
     CHECK(render_peak(audio, 10) > 0.003f);
 }
 
+// Peak of each channel over the next `blocks` blocks of 512 frames.
+std::array<float, 2> render_sides(AudioEngine& audio, int blocks) {
+    std::array<float, 1024> stereo{};
+    std::array<float, 2> peak{};
+    for (int i = 0; i < blocks; ++i) {
+        audio.render(stereo.data(), stereo.size() / 2);
+        for (size_t k = 0; k < stereo.size(); ++k) peak[k % 2] = std::max(peak[k % 2], std::abs(stereo[k]));
+    }
+    return peak;
+}
+
+void test_fx_migration() {
+    // Before format 9: two shared targets (0 feedback, 1 return), then the parts.
+    World w;
+    w.set(1, 1, Op::Control, E, ReverbLevel);
+    w.set(3, 1, Op::Control, E, part_control(Percussion, ReverbSend));
+    std::string json = legacy_json(world_to_json(w), 8);
+    const std::string feedback = "\"delay_feedback\": 38";
+    json.replace(json.find(feedback), feedback.size(), "\"delay_feedback\": 100");
+    const std::string a = "\"param\": " + std::to_string(ReverbLevel);
+    json.replace(json.find(a), a.size(), "\"param\": 1");
+    const std::string b = "\"param\": " + std::to_string(part_control(Percussion, ReverbSend));
+    json.replace(json.find(b), b.size(), "\"param\": " + std::to_string(2 + 3 * kPartControlCount + 4));
+    World back;
+    std::string err;
+    CHECK(world_from_json(json, back, err));
+    EQ(back.at(1, 1).param, ReverbLevel);
+    EQ(back.at(3, 1).param, part_control(Percussion, ReverbSend));
+    EQ(back.sound.fx[DelayFeedback], 85);
+    EQ(back.sound.fx[ReverbLevel], 45);
+    EQ(back.sound.fx[DelayTime], SoundSettings{}.fx[DelayTime]);
+    // Format 9 round-trips every FX setting and the delay mode.
+    w.sound.delay_mode = DelayMode::Tape;
+    for (int i = 0; i < kFxTargetCount; ++i) w.sound.fx[i] = static_cast<uint8_t>(10 + i);
+    w.sound.solo = Drone;
+    CHECK(world_from_json(world_to_json(w), back, err));
+    CHECK(back.sound == w.sound);
+    EQ(back.sound.solo, -1);
+    std::string bad = world_to_json(w);
+    bad.replace(bad.find("\"delay_mode\": 2"), 15, "\"delay_mode\": 3");
+    CHECK(!world_from_json(bad, back, err));
+}
+
+void test_effects() {
+    // 120 BPM: a sixteenth is 125 ms; a block is 512 frames, about 10.7 ms.
+    for (int d = 0; d < kDelayDivisionCount; ++d) EQ(delay_division(delay_division_value(d)), d);
+    EQ(delay_division(0), 0);
+    EQ(delay_division(100), kDelayDivisionCount - 1);
+    CHECK(std::abs(reverb_decay_seconds(0) - 0.5f) < 0.01f);
+    CHECK(std::abs(reverb_decay_seconds(99) - 20.0f) < 0.1f);
+    for (int g = 0; g < kControlGroupCount; ++g)
+        for (int i = 0; i < control_group_size(g); ++i) EQ(control_group(control_group_first(g) + i), g);
+    EQ(control_group_first(kControlGroupCount - 1) + control_group_size(kControlGroupCount - 1), kControlCount);
+
+    AudioEngine audio;
+    audio.prepare(48000);
+    SoundSettings base;
+    for (PartSettings& p : base.parts) p.delay = p.reverb = 0;
+    base.parts[Tone].pan = 50;
+    base.fx[ReverbLevel] = 0; // echoes also feed the reverb
+    TickResult hit;
+    hit.notes = {{0, 69, Tone, 0, 0}};
+
+    // A long DECAY rings for seconds; a short one is gone.
+    auto tail = [&](int decay) {
+        SoundSettings room = base;
+        room.parts[Tone].reverb = 100;
+        room.fx[ReverbLevel] = 100;
+        room.fx[ReverbDecay] = static_cast<uint8_t>(decay);
+        audio.silence(true);
+        CHECK(audio.submit(room, 120, 10, &hit));
+        render_peak(audio, 280); // 3 s
+        return render_peak(audio, 20);
+    };
+    const float long_tail = tail(80), short_tail = tail(10);
+    CHECK(long_tail > 0.001f); // about 10 s: still ringing after 3 s
+    CHECK(long_tail > short_tail * 1000);
+
+    // DECAY 100 freezes: the tail holds, and nothing new gets in.
+    const float before = tail(kReverbFreeze);
+    render_peak(audio, 470); // 5 s more
+    const float after = render_peak(audio, 20);
+    CHECK(before > 0.003f && after > before * 0.6f);
+    {
+        SoundSettings frozen = base;
+        frozen.parts[Tone].reverb = 100;
+        frozen.fx[ReverbLevel] = 100;
+        frozen.fx[ReverbDecay] = kReverbFreeze;
+        audio.silence(true);
+        CHECK(audio.submit(frozen, 120, 10, nullptr));
+        render_peak(audio, 10);
+        CHECK(audio.submit(frozen, 120, 10, &hit));
+        render_peak(audio, 280);
+        CHECK(render_peak(audio, 20) < 0.0005f);
+    }
+
+    // PING-PONG: a centred note echoes left first, then right.
+    SoundSettings echo = base;
+    echo.parts[Tone].delay = 100;
+    echo.parts[Tone].brightness = echo.parts[Tone].decay = 0;
+    echo.fx[DelayTime] = static_cast<uint8_t>(delay_division_value(7)); // 1/2: 1 s
+    echo.fx[DelayFeedback] = 70;
+    echo.fx[DelayLevel] = 100;
+    audio.silence(true);
+    CHECK(audio.submit(echo, 120, 10, &hit));
+    render_peak(audio, 89);
+    const auto first = render_sides(audio, 10);
+    render_peak(audio, 84);
+    const auto second = render_sides(audio, 10);
+    CHECK(first[0] > 0.003f && first[0] > first[1] * 3);
+    CHECK(second[1] > 0.003f && second[1] > second[0] * 3);
+
+    // STEREO: a hard-left note echoes on the left only.
+    echo.delay_mode = DelayMode::Stereo;
+    echo.parts[Tone].pan = 0;
+    audio.silence(true);
+    CHECK(audio.submit(echo, 120, 10, &hit));
+    render_peak(audio, 89);
+    const auto left = render_sides(audio, 10);
+    CHECK(left[0] > 0.003f && left[1] < 0.00001f);
+
+    // TAPE at full feedback runs away but stays bounded and finite.
+    echo.delay_mode = DelayMode::Tape;
+    echo.fx[DelayFeedback] = 100;
+    echo.fx[DelayTime] = static_cast<uint8_t>(delay_division_value(0));
+    echo.parts[Tone].pan = 50;
+    audio.silence(true);
+    for (int i = 0; i < 8; ++i) CHECK(audio.submit(echo, 120, 50, &hit));
+    render_peak(audio, 900); // render_peak checks every sample is finite and below 1
+    CHECK(render_peak(audio, 20) > 0.05f); // still sustaining after 9 s
+
+    // The output stage is linear at normal levels: half the master is half the peak.
+    SoundSettings dry = base;
+    auto peak_at = [&](int master) {
+        dry.master = static_cast<uint8_t>(master);
+        audio.silence(true);
+        CHECK(audio.submit(dry, 120, 50, &hit));
+        render_peak(audio, 2);
+        return render_peak(audio, 8);
+    };
+    const float full = peak_at(100), half = peak_at(50);
+    CHECK(full > 0.02f && full < 0.7f);
+    CHECK(std::abs(full - 2 * half) < full * 0.02f);
+
+    // Solo silences the other parts; solo is live only and never compared.
+    dry.master = 100;
+    dry.solo = Pluck;
+    CHECK(dry == base);
+    audio.silence(true);
+    CHECK(audio.submit(dry, 120, 50, &hit));
+    CHECK(render_peak(audio, 10) == 0);
+}
+
 void test_audio_player() {
     World w(4, 2);
     const int pan = part_control(Pluck, Pan);
     w.set(0, 0, Op::Source, E, 64);
     w.set(1, 0, Op::Add, E, 127);
-    w.set(2, 0, Op::Control, E, ReverbReturn);
+    w.set(2, 0, Op::Control, E, ReverbLevel);
     w.set(3, 0, Op::Note, E, 1, 4, 1);
     w.set(0, 1, Op::Source, E, 64);
     w.set(2, 1, Op::Control, E, pan);
@@ -938,16 +1533,16 @@ void test_audio_player() {
     const int64_t tick = player.tick_ns();
     player.play(0);
     for (int i = 0; i < 4; ++i) player.update(i * tick);
-    EQ(player.control_value(ReverbReturn), 100);
+    EQ(player.control_value(ReverbLevel), 100);
     EQ(player.control_value(pan), 0);
     EQ(sim.world().sound.control(pan), kPartPanDefaults[Pluck]);
     player.pause();
-    EQ(player.control_value(ReverbReturn), 100);
+    EQ(player.control_value(ReverbLevel), 100);
     CHECK(render_peak(audio, 10) == 0); // unconsumed trigger discarded
-    player.edit_control(ReverbReturn, -5);
-    EQ(player.control_value(ReverbReturn), 95);
-    EQ(sim.world().sound.fx[ReverbReturn], 95);
-    EQ(player.control_overrides()[ReverbReturn], -1);
+    player.edit_control(ReverbLevel, -5);
+    EQ(player.control_value(ReverbLevel), 95);
+    EQ(sim.world().sound.fx[ReverbLevel], 95);
+    EQ(player.control_overrides()[ReverbLevel], -1);
     EQ(player.control_value(pan), 0);
 
     player.reset();
@@ -955,7 +1550,7 @@ void test_audio_player() {
     for (int i = 0; i < 4; ++i) player.update(i * tick);
     CHECK(render_peak(audio, 15) > 0.003f);
     player.panic();
-    EQ(player.control_value(ReverbReturn), 95);
+    EQ(player.control_value(ReverbLevel), 95);
     EQ(player.control_value(pan), kPartPanDefaults[Pluck]);
     CHECK(render_peak(audio, 40) == 0);
 }
@@ -1227,7 +1822,7 @@ void test_player() {
 
 void test_world_io() {
     // Round trip: every reference machine, plus edited settings and a seed.
-    for (const Machine& m : machines()) {
+    for (const Machine& m : fixtures()) {
         World w = m.world;
         std::string err;
         World back;
@@ -1262,12 +1857,12 @@ void test_world_io() {
         w.set(1, 0, Op::Gate, W, 9, 4, 1);
         w.set(2, 0, Op::Note, E, 3, 4, 1);
         w.at(2, 0).length = 16;
-        w.set(3, 0, Op::Control, W, ReverbReturn);
+        w.set(3, 0, Op::Control, W, ReverbLevel);
         w.sound.parts[Pluck] = {1, 72, 81, 32, true, 92, 0};
         w.sound.parts[Pluck].pan = 28;
         w.sound.parts[Pluck].cutoff = 64;
         w.sound.master = 73;
-        w.sound.fx[ReverbReturn] = 62;
+        w.sound.fx[ReverbLevel] = 62;
         World back;
         std::string err;
         CHECK(world_from_json(world_to_json(w), back, err));
@@ -1284,7 +1879,7 @@ void test_world_io() {
         CHECK(back.at(2, 0).part == Pluck);
         EQ(back.at(2, 0).length, 16);
         CHECK(back.at(3, 0).op == Op::Control);
-        EQ(back.at(3, 0).param, ReverbReturn);
+        EQ(back.at(3, 0).param, ReverbLevel);
         CHECK(back.sound == w.sound);
         EQ(back.at(1, 0).param, 9);
         // A restored world replays exactly like the original.
@@ -1339,13 +1934,13 @@ void test_world_io() {
         CHECK(old.in(49, 36));
         if (old.in(49, 36)) {
             CHECK(old.at(49, 36).op == Op::Control);
-            EQ(old.at(49, 36).param, ReverbReturn);
+            EQ(old.at(49, 36).param, ReverbLevel);
             EQ(old.at(49, 36).mount, S);
         }
         CHECK(old.sound == SoundSettings{});
     }
     // Rejections leave the destination untouched.
-    const std::string good = world_to_json(machines()[1].world);
+    const std::string good = world_to_json(fixtures()[1].world);
     auto rejects = [&](std::string json) {
         World out;
         out.bpm = 123;
@@ -1362,7 +1957,7 @@ void test_world_io() {
     CHECK(rejects(""));
     CHECK(rejects("[]"));
     CHECK(rejects(good.substr(0, good.size() / 2)));         // truncated
-    CHECK(rejects(swap("\"format_version\": 5", "\"format_version\": 6")));
+    CHECK(rejects(swap("\"format_version\": 9", "\"format_version\": 10")));
     CHECK(rejects(swap("\"pan\": 45", "\"pan\": 101")));
     CHECK(rejects(swap("\"part\": 0", "\"part\": 4")));
     CHECK(rejects(swap("\"length\": 0", "\"length\": 3")));
@@ -1381,16 +1976,50 @@ void test_world_io() {
     CHECK(rejects(swap("\"seed\"", "\"sead\"")));
     CHECK(rejects(good + "x"));
 
+    {
+        World w;
+        w.set(1, 1, Op::Meet, S, MeetDiff, 4, 1);
+        w.set(2, 1, Op::Switch, W, 1, 4, 1);
+        World back;
+        std::string err;
+        const std::string json = world_to_json(w);
+        CHECK(world_from_json(json, back, err));
+        CHECK(back.at(1, 1).op == Op::Meet);
+        EQ(back.at(1, 1).param, MeetDiff);
+        EQ(back.at(1, 1).option, 1);
+        EQ(back.at(1, 1).mount, S);
+        CHECK(back.at(2, 1).op == Op::Switch);
+        EQ(back.at(2, 1).param, 1);
+        EQ(back.at(2, 1).option, 1);
+        std::string old = json;
+        old = legacy_json(old, 5);
+        CHECK(!world_from_json(old, back, err)); // MEET and SWITCH need version 6
+        std::string bad = json;
+        bad.replace(bad.find("\"param\": 3"), 11, "\"param\": 4");
+        CHECK(!world_from_json(bad, back, err)); // MEET mode 0-3
+    }
+
     // Atomic save and load through a file; a missing file is not an error.
     const std::string path = "build/test-world.json";
     std::string err;
-    CHECK(save_world(path, machines()[2].world, err));
+    CHECK(save_world(path, fixtures()[2].world, err));
     World back;
     CHECK(load_world(path, back, err));
-    CHECK(world_to_json(back) == world_to_json(machines()[2].world));
+    CHECK(world_to_json(back) == world_to_json(fixtures()[2].world));
     std::remove(path.c_str());
     CHECK(!load_world(path, back, err));
     CHECK(err.empty());
+
+    // Save slots are separate files next to the autosave.
+    CHECK(slot_path("world.json", 0) == "world.slot1.json");
+    CHECK(slot_path("/a.json/patch", 7) == "/a.json/patch.slot8.json");
+    const std::string one = slot_path(path, 0), two = slot_path(path, 1);
+    CHECK(save_world(one, fixtures()[1].world, err) && save_world(two, fixtures()[2].world, err));
+    CHECK(load_world(one, back, err));
+    CHECK(world_to_json(back) == world_to_json(fixtures()[1].world));
+    std::remove(one.c_str());
+    CHECK(load_world(two, back, err));
+    std::remove(two.c_str());
 }
 
 int main() {
@@ -1405,6 +2034,10 @@ int main() {
     test_turn_ports();
     test_output_ports();
     test_gate();
+    test_meet();
+    test_switch();
+    test_nudge_and_emit();
+    test_drunk();
     test_chance();
     test_delay();
     test_arithmetic_bounds();
@@ -1422,12 +2055,15 @@ int main() {
     test_nextui_volume();
     test_large_map();
     test_audio();
+    test_effects();
+    test_fx_migration();
     test_audio_player();
     test_mixer_audio();
     test_chord_voice_stealing();
     test_midi_out();
     test_player();
     test_world_io();
+    test_new_machines();
     std::printf("%d/%d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;
 }

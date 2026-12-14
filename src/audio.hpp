@@ -46,13 +46,22 @@ private:
         Stereo gain{};
         float delay = 0, reverb = 0, cutoff = 1;
     };
-    struct DelayLine {
+    // A ring buffer: push() one sample; tap(1) is the newest, tap(size) the
+    // oldest.
+    struct Line {
         std::vector<float> samples;
-        size_t index = 0;
-        float damp = 0;
+        size_t pos = 0;
+        void resize(size_t n);
         void clear();
-        float read() const { return samples[index]; }
-        void write(float value);
+        void push(float value);
+        float tap(size_t d) const;
+        float tap(float d) const; // fractional, linear interpolation
+    };
+    struct Allpass {
+        Line line;
+        size_t length = 1;
+        float process(float x, float g);
+        float process(float x, float g, float delay); // modulated length
     };
 
     void start(const Note& note, int bpm, int gate);
@@ -61,6 +70,9 @@ private:
     float sine(float phase) const;
     float voice_sample(Voice& voice, Part part);
     Stereo effects(const Stereo& delay_in, const Stereo& room_in);
+    Stereo echo(const Stereo& in);
+    Stereo plate(float in);
+    Stereo read_delay(float frames) const;
 
     static constexpr unsigned kQueueSize = 32;
     static constexpr size_t kSineSize = 2048;
@@ -81,13 +93,30 @@ private:
     std::array<float, 128> pitch_increment_{};
     uint32_t noise_ = 0xD6A9E23Bu;
     float slew_ = 0, steal_fade_ = 0;
+    // Delay (ADR 0005 §2): one stereo buffer, two taps crossfaded on a
+    // time change, or one gliding tap in TAPE mode.
     std::vector<Stereo> delay_;
-    size_t delay_pos_ = 0, delay_valid_ = 0;
-    float delay_frames_ = 0, delay_target_ = 0;
-    float feedback_ = 0, feedback_target_ = 0, room_wet_ = 0, room_target_ = 0;
-    Stereo delay_filter_{};
-    std::array<std::array<DelayLine, 4>, 2> comb_;
-    std::array<std::array<DelayLine, 2>, 2> allpass_;
+    size_t delay_pos_ = 0;
+    DelayMode delay_mode_ = DelayMode::PingPong;
+    float delay_target_ = 0, tap_a_ = 0, tap_b_ = 0, tap_fade_ = 1, tape_frames_ = 0;
+    float wow_ = 0, flutter_ = 0, tape_glide_ = 0, crossfade_step_ = 0;
+    float feedback_ = 0, feedback_target_ = 0, echo_level_ = 0, echo_target_ = 0;
+    float echo_lp_ = 1, echo_hp_ = 0, echo_lp_target_ = 1, echo_hp_target_ = 0;
+    Stereo echo_lp_state_{}, echo_hp_state_{};
+    // Reverb (ADR 0005 §1): a Dattorro plate.
+    Line predelay_;
+    size_t predelay_length_ = 1;
+    float bandwidth_state_ = 0, plate_lfo_ = 0;
+    std::array<Allpass, 4> diffusers_;
+    std::array<Allpass, 2> tank_mod_, tank_ap_;
+    std::array<Line, 2> tank_d1_, tank_d2_;
+    std::array<size_t, 2> tank_d1_length_{}, tank_d2_length_{};
+    std::array<float, 2> tank_damp_{};
+    float plate_mod_length_[2] = {}, plate_excursion_ = 0;
+    std::array<size_t, 14> plate_taps_{};
+    float room_wet_ = 0, room_target_ = 0, plate_decay_ = 0, plate_decay_target_ = 0;
+    float plate_damp_ = 1, plate_damp_target_ = 1, plate_bandwidth_ = 1, plate_bandwidth_target_ = 1;
+    float plate_input_ = 1, plate_input_target_ = 1; // 0 while frozen
 };
 
 } // namespace spore

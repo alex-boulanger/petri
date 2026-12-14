@@ -1,6 +1,6 @@
 #pragma once
 
-// Reference machines (PRD §7), also executable fixtures, plus the starter world.
+// Machines in the MENU load list (ADR 0002 §5). Test fixtures live in tests/fixtures.hpp.
 
 #include "sim.hpp"
 

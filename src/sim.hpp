@@ -17,8 +17,13 @@ inline int opposite(int d) { return (d + 2) & 3; }
 inline int right_of(int d) { return (d + 1) & 3; }
 inline int left_of(int d) { return (d + 3) & 3; }
 
-enum class Op : uint8_t { Empty, Source, Turn, Fork, Add, Mult, Mod, Count, Every, Random, Note, Gate, Chance, Delay, Control, Chord };
-constexpr int kOpCount = 16;
+enum class Op : uint8_t { Empty, Source, Turn, Fork, Add, Mult, Mod, Count, Every, Random, Note, Gate, Chance, Delay, Control, Chord,
+                          Meet, Switch, Drunk };
+constexpr int kOpCount = 19;
+
+// MEET combines the data pulses that arrive on one tick (ADR 0002 §1).
+enum MeetMode : uint8_t { MeetSum, MeetMax, MeetMin, MeetDiff, kMeetModeCount };
+const char* meet_mode_name(int mode);
 constexpr bool plays_notes(Op op) { return op == Op::Note || op == Op::Chord; }
 
 struct OpInfo {
@@ -36,7 +41,13 @@ const char* scale_name(Scale s);
 
 int32_t floor_mod(int64_t x, int64_t n); // n > 0; result in [0, n)
 int16_t saturate(int64_t v);
-int32_t control_map(Op op, int32_t v);  // PRD §3 control-port mapping
+int32_t control_map(Op op, int32_t v);  // PRD §3 control-port mapping (SET)
+int32_t nudge_map(Op op, int32_t live, int32_t v); // NUDGE: live + v, wrapped into range (ADR 0003)
+constexpr bool nudgeable(Op op) { return op != Op::Switch && op != Op::Empty; } // with OpInfo::modulatable
+constexpr int kEmitMin = -127, kEmitMax = 127; // SOURCE's emitted value
+constexpr int kSpanMin = 1, kSpanMax = 32, kSpanDefault = 8; // DRUNK's walk: positions 0..span-1 (ADR 0004)
+int drunk_start(int span);                        // where a DRUNK walk starts: the middle of its span
+int drunk_fold(int64_t position, int span);       // reflect a position back into 0..span-1
 int pitch(int32_t degree, int root, Scale scale, int octave);
 enum class ChordVoicing : uint8_t { Triad, Open };
 constexpr int kChordVoicingCount = 2;
@@ -45,7 +56,22 @@ std::array<uint8_t, 3> chord_pitches(int32_t degree, int root, Scale scale, int 
 
 enum Part : uint8_t { Tone, Pluck, Drone, Percussion, kPartCount };
 constexpr int part_count(Op op) { return op == Op::Chord ? 2 : static_cast<int>(kPartCount); } // Tone and Pluck can ring a full chord
-enum FxTarget : uint8_t { DelayFeedback, ReverbReturn, kFxTargetCount };
+// Shared effects (ADR 0005). Each is 0-100 and a CONTROL target.
+enum FxTarget : uint8_t { DelayTime, DelayFeedback, DelayTone, DelayLevel, ReverbDecay, ReverbTone, ReverbLevel,
+                          kFxTargetCount };
+constexpr int kDelayTargets = ReverbDecay; // DelayTime..DelayLevel; the rest are the reverb's
+enum class DelayMode : uint8_t { PingPong, Stereo, Tape };
+constexpr int kDelayModeCount = 3;
+const char* delay_mode_name(DelayMode mode);
+// DELAY TIME is stored 0-100 like every control and read as one of eight
+// tempo-synced divisions, so a CONTROL pulse can select one.
+constexpr int kDelayDivisionCount = 8;
+int delay_division(int value);           // 0-100 -> 0..7
+int delay_division_value(int division);  // 0..7 -> its stored value
+float delay_sixteenths(int division);    // length in sixteenth notes
+const char* delay_division_name(int division);
+float reverb_decay_seconds(int value);   // 0-99 -> 0.5-20 s; 100 freezes
+constexpr int kReverbFreeze = 100;
 enum PartControl : uint8_t { Level, Pan, Cutoff, DelaySend, ReverbSend, kPartControlCount };
 constexpr int kControlCount = kFxTargetCount + static_cast<int>(kPartCount) * kPartControlCount;
 constexpr int part_control(Part part, PartControl control) {
@@ -54,6 +80,12 @@ constexpr int part_control(Part part, PartControl control) {
 constexpr Part control_part(int target) {
     return target < kFxTargetCount ? kPartCount : static_cast<Part>((target - kFxTargetCount) / kPartControlCount);
 }
+// CONTROL destinations: DELAY, REVERB, then the four parts.
+constexpr int kControlGroupCount = 2 + static_cast<int>(kPartCount);
+int control_group(int target);
+int control_group_first(int group);
+int control_group_size(int group);
+const char* control_group_name(int group);
 const char* control_name(int target);
 using ControlValues = std::array<int16_t, kControlCount>;
 inline ControlValues untouched_controls() {
@@ -77,12 +109,18 @@ struct PartSettings {
 
 struct SoundSettings {
     std::array<PartSettings, kPartCount> parts{};
-    std::array<uint8_t, kFxTargetCount> fx{38, 45};
+    // DELAY 1/8 dotted, feedback 32%, neutral tone; reverb about 5 s.
+    std::array<uint8_t, kFxTargetCount> fx{43, 32, 50, 55, 55, 60, 45};
+    DelayMode delay_mode = DelayMode::PingPong;
     uint8_t master = 100;
+    int8_t solo = -1; // the soloed part, or -1. Live only: not saved or compared.
     SoundSettings();
     const uint8_t& control(int target) const;
     uint8_t& control(int target);
-    bool operator==(const SoundSettings& other) const { return parts == other.parts && fx == other.fx && master == other.master; }
+    bool audible(int part) const { return !parts[part].mute && (solo < 0 || solo == part); }
+    bool operator==(const SoundSettings& other) const {
+        return parts == other.parts && fx == other.fx && delay_mode == other.delay_mode && master == other.master;
+    }
 };
 
 struct Cell {
@@ -90,17 +128,20 @@ struct Cell {
     uint8_t mount = E;  // output heading; data enters from behind (TURN: any side but the front)
     int32_t param = 0;  // NOTE/CHORD MIDI channel (1–16), CONTROL target, or operator parameter
     uint8_t octave = 4; // NOTE/CHORD, 2-6
-    uint8_t option = 0; // NOTE/CHORD 0=PASS 1=KEEP; GATE branch 0=R 1=L
+    uint8_t option = 0; // NOTE/CHORD 0=PASS 1=KEEP; GATE/SWITCH branch 0=R 1=L; MEET 0=NEED 1, 1=NEED 2
     Part part = Tone;
     uint8_t length = 0; // ticks, zero inherits the world gate
     ChordVoicing voicing = ChordVoicing::Triad;
+    int16_t emit = 0;   // SOURCE: the value each pulse carries
+    uint8_t nudge = 0;  // modulatable operators but SWITCH: 0=SET, 1=NUDGE (a value input adds to the live value)
+    uint8_t span = kSpanDefault; // DRUNK: the walk covers 0..span-1
 };
 Cell make_cell(Op op);
 
 // Ports. `from` is the side a pulse enters through (opposite its heading).
 bool data_port(const Cell& c, int from);
 bool value_port(const Cell& c, int from);
-int branch_heading(const Cell& c); // FORK and GATE: the heading of the side output
+int branch_heading(const Cell& c); // FORK, GATE and SWITCH: the heading of the side output
 
 constexpr int kLegacyWidth = 16, kLegacyHeight = 12;
 constexpr int kMapWidth = 64, kMapHeight = 48;
@@ -127,7 +168,7 @@ World expand_map(World world);
 
 struct Runtime {
     int32_t param = 0;
-    int32_t counter = 0; // COUNT
+    int32_t counter = 0; // COUNT; DRUNK: the walk's position
     uint64_t hits = 0;   // EVERY
     bool has_input = false;
     int16_t last_input = 0;
@@ -161,9 +202,10 @@ struct Note {
 
 struct Edit {
     enum Kind : uint8_t { Place, Erase, Rotate, Param, Octave, Move, Restore, Inject, Option, NotePart, NoteLength,
-                          ControlDestination, ControlParameter, Voicing } kind;
+                          ControlDestination, ControlParameter, Voicing, Emit, Nudge, Span } kind;
     int16_t x = 0, y = 0, x2 = 0, y2 = 0;
-    int32_t value = 0; // Param/Octave delta; Inject heading
+    int32_t value = 0; // Param/Octave/Emit delta; Inject heading
+    int16_t pulse = 0; // Inject: the injected pulse's value
     Op op = Op::Empty; // Place
     Cell cell{};       // Restore
 };

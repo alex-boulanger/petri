@@ -65,7 +65,8 @@ bool Player::publish_audio(const TickResult* tick) {
     SoundSettings sound = w.sound;
     for (int i = 0; i < kControlCount; ++i)
         if (live_controls_[i] >= 0) sound.control(i) = static_cast<uint8_t>(live_controls_[i]);
-    if ((!tick || tick->notes.empty()) && sound == sent_sound_ && w.bpm == sent_bpm_) return true;
+    if ((!tick || tick->notes.empty()) && sound == sent_sound_ && sound.solo == sent_sound_.solo && w.bpm == sent_bpm_)
+        return true;
     if (!audio_->submit(sound, w.bpm, w.gate, tick)) return false;
     sent_sound_ = sound;
     sent_bpm_ = w.bpm;

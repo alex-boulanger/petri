@@ -6,6 +6,13 @@ Notable changes to Spore. The format follows [Keep a Changelog](https://keepacha
 
 ### Added
 
+- Eight save slots in MENU → PATCHES, shown as small maps, with the demos on a second tab. It replaces LOAD ([ADR 0006](docs/adr/0006-save-slots.md)).
+- A long, modulated plate reverb with DECAY (0.5–20 s, FREEZE at 100) and TONE; a delay with PING-PONG, STEREO and TAPE modes, tempo-synced TIME, TONE, LEVEL and runaway-safe FEEDBACK. All of them are CONTROL targets ([ADR 0005](docs/adr/0005-effects-and-mixer-pages.md)). Patch format v9.
+- Solo (X) on the MIX and SOUND pages.
+- DRUNK, a random walk with a STEP parameter and a SPAN setting, and the `drunk` machine ([ADR 0004](docs/adr/0004-drunk-and-grouped-popup.md)). Patch format v8.
+- The operator popup groups operators in labelled rows by use (MAKE, ROUTE, SHAPE, TIME, SOUND) and describes the highlighted one.
+- SOURCE's EMITS value (−127 to 127), a per-operator SIDE setting where NUDGE adds incoming values instead of replacing them, and Aim mode values: L1/R1 set the injected value, and holding the D-pad injects every tick ([ADR 0003](docs/adr/0003-nudge-emit-aim.md)). Patch format v7.
+- MEET and SWITCH, the first operators that let pulses act on each other ([ADR 0002](docs/adr/0002-pulse-interaction-operators.md)). MEET combines pulses arriving on the same tick (SUM, MAX, MIN or DIFF) and, with NEED 2, fires only on coincidences. SWITCH routes forward or to its branch, and any pulse on its value input flips it. The operator popup becomes 6×3, and patch format v6 stores both.
 - CHORD operator for scale-based triads and open voicings, plus the `chords` factory patch. Patch format v5 stores chord voicing.
 - The Brick’s volume buttons show the current device volume in a temporary overlay.
 - A continuous 64×48 map with a live overview, a scrolling 16×12 close-up, and the `crossing` factory patch. Older patches keep their coordinates in the upper-left.
@@ -17,6 +24,12 @@ Notable changes to Spore. The format follows [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- The README now introduces Spore to players. A new [guide](docs/GUIDE.md) covers a first patch, the buttons, mixing and saving, and the technical sections moved to [Developing Spore](docs/DEVELOPING.md).
+- MIX, SOUND and FX are separate MENU entries. MIX and SOUND show a column per part with bars, flash a part's name when it plays, and use the same buttons everywhere: L1/R1 change page, L2/R2 choose the part (or the FX setting), Up/Down the row, Left/Right the value, A mutes, X solos. THEME, INFO STRIP and CONTROLS move to MENU → SETTINGS.
+- The output stage is linear up to −3 dBFS and only rounds off peaks; before, every sample was slightly compressed. MASTER is now OUTPUT on the FX page.
+- CONTROL's destination cycles DELAY, REVERB and the four parts instead of SHARED FX and the parts.
+- `stress` is back in the load list, for audio profiling on the Brick.
+- The MENU load list is now `first`, `meet` and `switch`. `first` replaces `pulse` as the patch for a fresh install. The former reference machines remain as engine test fixtures only.
 - B opens the live map overview. The overview moves four cells per D-pad press, with Y for fine movement. Erase is in the operator edit menu.
 - NOTE replaces OUTPUT and adds part routing and per-block length. Patch format v3 migrates v1/v2 worlds and preserves their MIDI routing. `gui --midi` selects the external output.
 - CONTROL extends the FX operator to automate part levels, pan, filters and sends. Patch format v4 keeps older FX targets and stereo balances when loading.

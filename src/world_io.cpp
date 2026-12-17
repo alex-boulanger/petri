@@ -133,6 +133,56 @@ bool get_str(const Json& o, const char* key, std::string& out, std::string& err)
     return true;
 }
 
+// Parameter ranges before format 10, and their place on the 0-Z scale.
+// NOTE values saved only when set.
+struct MacroKey {
+    const char* key;
+    int8_t Settings::* value;
+};
+constexpr MacroKey kMacros[] = {{"timbre", &Settings::timbre}, {"morph", &Settings::morph}, {"harmo", &Settings::harmo},
+                                {"decay", &Settings::decay}, {"filter", &Settings::filter}};
+
+// Fixed names for "listen": menu names can change, and two FX share TONE and LEVEL.
+const char* field_key(Field f) {
+    static const char* keys[kFieldCount] = {"value", "pitch", "octave", "length", "timbre", "morph", "harmo",
+                                            "decay", "filter", "track", "option", "emit", "color", "trig", "span", "side", "fill",
+                                            "knob0", "knob1", "knob2", "knob3", "knob4", "knob5", "knob6", "knob7"};
+    return keys[static_cast<size_t>(f)];
+}
+
+struct OldRange { int min, max; };
+OldRange old_range(Op op) {
+    switch (op) {
+    case Op::Source:
+    case Op::Every: return {1, 64};
+    case Op::Add: return {-127, 127};
+    case Op::Mult: return {-16, 16};
+    case Op::Mod:
+    case Op::Count:
+    case Op::Random: return {1, 128};
+    case Op::Gate: return {0, 128};
+    case Op::Chance: return {0, 100};
+    case Op::Delay: return {1, 16};
+    case Op::Drunk: return {1, 8};
+    default: return {info(op).min, info(op).max};
+    }
+}
+
+int converted_param(Op op, int param) {
+    switch (op) {
+    case Op::Add:
+    case Op::Mult: return floor_mod(param, kDigits); // -1 becomes Z, which still subtracts 1
+    case Op::Chance: return (param * kTop + 50) / 100;
+    case Op::Source:
+    case Op::Every:
+    case Op::Mod:
+    case Op::Count:
+    case Op::Random:
+    case Op::Gate: return std::min(param, kTop);
+    default: return param;
+    }
+}
+
 bool read_sound(const Json& root, SoundSettings& sound, int version, std::string& err) {
     const auto mix = root.obj.find("sound");
     if (mix == root.obj.end() || mix->second.kind != Json::Obj) {
@@ -171,13 +221,58 @@ bool read_sound(const Json& root, SoundSettings& sound, int version, std::string
         const Json& o = parts->second.arr[i];
         PartSettings& p = sound.parts[i];
         uint8_t mute;
-        if (!read(o, "preset", 1, p.preset) || !read(o, "brightness", 100, p.brightness) ||
+        if (version >= 15) {
+            std::string name;
+            if (!get_str(o, "engine", name, err)) return false;
+            int engine = 0;
+            while (engine < kEngineCount && name != engine_name(engine)) ++engine;
+            if (engine == kEngineCount) {
+                err = "unknown engine \"" + name + "\"";
+                return false;
+            }
+            p.engine = static_cast<uint8_t>(engine);
+        } else {
+            uint8_t old; // one of two; only PLUCK's pair, STRING and MODAL, still exists
+            if (!read(o, version >= 12 ? "engine" : "preset", 1, old)) return false;
+            if (i == Track2) p.engine = old ? Modal : String;
+        }
+        if (            !read(o, version >= 12 ? "timbre" : "brightness", 100, p.timbre) ||
             !read(o, "decay", 100, p.decay) || !read(o, "level", 100, p.level) || !read(o, "mute", 1, mute) ||
             !read(o, "delay", 100, p.delay) || !read(o, "reverb", 100, p.reverb)) return false;
         p.mute = mute != 0;
+        if (version >= 12 && (!read(o, "harmo", 100, p.harmo) || !read(o, "morph", 100, p.morph))) return false;
         if (version >= 4 && (!read(o, "pan", 100, p.pan) || !read(o, "cutoff", 100, p.cutoff))) return false;
     }
     return true;
+}
+
+// Before format 15 DRONE and PERCUSSION had their own sounds, and CHORD was an
+// operator. Drums become short NOISE. Chords keep their track if no NOTE is on
+// it, else move to a free one, and it gets the CHORD engine. With no track free
+// they play one note.
+void convert_tracks(World& w, const std::vector<std::pair<int, int>>& chords) {
+    std::array<bool, kPartCount> used{};
+    for (int y = 0; y < w.height; ++y)
+        for (int x = 0; x < w.width; ++x)
+            if (w.at(x, y).op == Op::Note && std::find(chords.begin(), chords.end(), std::pair(x, y)) == chords.end())
+                used[w.at(x, y).part] = true;
+    const auto give = [&](Part part, Engine engine) {
+        w.sound.parts[part].engine = engine;
+        default_macros(w.sound.parts[part]);
+    };
+    give(Track3, Noise);
+    give(Track4, used[Track4] ? Noise : Chord);
+    if (used[Track4]) w.sound.parts[Track4].decay = 20;
+    if (chords.empty()) return;
+    const Part own = w.at(chords[0].first, chords[0].second).part;
+    for (Part free : {own, Track4, Track3, Track2, Track1}) {
+        if (used[free]) continue;
+        const PartSettings from = w.sound.parts[own];
+        w.sound.parts[free] = from; // its level, sends and pan
+        give(free, Chord);
+        for (const auto& [x, y] : chords) w.at(x, y).part = free;
+        return;
+    }
 }
 
 } // namespace
@@ -200,9 +295,9 @@ std::string world_to_json(const World& w) {
     s += b;
     for (size_t i = 0; i < w.sound.parts.size(); ++i) {
         const PartSettings& p = w.sound.parts[i];
-        std::snprintf(b, sizeof(b), "%s\n    {\"preset\": %u, \"brightness\": %u, \"decay\": %u, \"level\": %u, "
+        std::snprintf(b, sizeof(b), "%s\n    {\"engine\": \"%s\", \"harmo\": %u, \"timbre\": %u, \"morph\": %u, \"decay\": %u, \"level\": %u, "
                       "\"mute\": %u, \"delay\": %u, \"reverb\": %u, \"pan\": %u, \"cutoff\": %u}",
-                      i ? "," : "", p.preset, p.brightness, p.decay, p.level, p.mute, p.delay, p.reverb, p.pan, p.cutoff);
+                      i ? "," : "", engine_name(p.engine), p.harmo, p.timbre, p.morph, p.decay, p.level, p.mute, p.delay, p.reverb, p.pan, p.cutoff);
         s += b;
     }
     s += "\n  ]},\n  \"cells\": [";
@@ -215,25 +310,34 @@ std::string world_to_json(const World& w) {
                           first ? "" : ",", x, y, info(c.op).name, kDirName[c.mount & 3], c.param, c.octave, c.option);
             s += b;
             if (plays_notes(c.op)) {
-                std::snprintf(b, sizeof(b), ", \"part\": %u, \"length\": %u", c.part, c.length);
+                std::snprintf(b, sizeof(b), ", \"part\": %u, \"length\": %u, \"pitch\": %d", c.part, c.length, c.pitch);
+                s += b;
+                for (const MacroKey& m : kMacros) // left out: the track's own
+                    if (c.*m.value >= 0) s += std::string(", \"") + m.key + "\": " + std::to_string(c.*m.value);
+                b[0] = 0;
                 s += b;
             }
-            if (c.op == Op::Chord) {
-                std::snprintf(b, sizeof(b), ", \"voicing\": %u", static_cast<unsigned>(c.voicing));
-                s += b;
-            }
-            if (c.op == Op::Drunk) {
+            if (find_setting(c, Field::Span)) {
                 std::snprintf(b, sizeof(b), ", \"span\": %u", c.span);
                 s += b;
             }
             if (c.op == Op::Source) {
-                std::snprintf(b, sizeof(b), ", \"emit\": %d", c.emit);
+                std::snprintf(b, sizeof(b), ", \"emit\": %d", c.emit.value);
                 s += b;
             }
-            if (info(c.op).modulatable && nudgeable(c.op)) {
+            if (c.op != Op::Paint && gives_color(c.op)) s += ", \"color\": " + std::to_string(static_cast<int>(c.emit.color));
+            if (c.op == Op::Source) s += std::string(", \"trig\": ") + (c.emit.trig ? "1" : "0");
+            if (c.op == Op::Paint) s += ", \"fill\": " + std::to_string(c.fill);
+            if (find_setting(c, Field::Side)) {
                 std::snprintf(b, sizeof(b), ", \"nudge\": %u", c.nudge);
                 s += b;
             }
+            std::string listen; // setting -> color
+            for (const Setting& setting : settings(c))
+                if (setting.listens && c.color(setting.field) >= 0)
+                    listen += std::string(listen.empty() ? "" : ", ") + "\"" + field_key(setting.field) + "\": " +
+                              std::to_string(c.color(setting.field));
+            if (!listen.empty()) s += ", \"listen\": {" + listen + "}";
             s += "}";
             first = false;
         }
@@ -241,7 +345,7 @@ std::string world_to_json(const World& w) {
     return s;
 }
 
-bool world_from_json(const std::string& json, World& out, std::string& err) {
+bool world_from_json(const std::string& json, World& out, std::string& err, int* file_version) {
     Json root;
     if (!Parser(json).parse(root, err)) return false;
     if (root.kind != Json::Obj) {
@@ -288,6 +392,7 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
         err = "missing array \"cells\"";
         return false;
     }
+    std::vector<std::pair<int, int>> chords; // where old CHORDs were
     for (size_t n = 0; n < cells->second.arr.size(); ++n) {
         const Json& c = cells->second.arr[n];
         const std::string where = "cell " + std::to_string(n) + ": ";
@@ -308,11 +413,25 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
         for (int i = 1; i < kOpCount; ++i)
             if (op_str == info(static_cast<Op>(i)).name) op = static_cast<Op>(i);
         if (version < 4 && op == Op::Control) op = Op::Empty;
-        if (version < 5 && op == Op::Chord) op = Op::Empty;
+        const bool chord = version >= 5 && version < 15 && op_str == "CHORD";
+        if (chord) op = Op::Note;
         if (version < 6 && (op == Op::Meet || op == Op::Switch)) op = Op::Empty;
         if (version < 8 && op == Op::Drunk) op = Op::Empty;
+        if (version < 11 && op == Op::Paint) op = Op::Empty;
+        if (version < 14 && op >= Op::Cycle) op = Op::Empty;
         if (version == 3 && op_str == "FX") op = Op::Control;
         if (version < 3) op = op_str == "OUTPUT" ? Op::Note : op == Op::Note ? Op::Empty : op;
+        // Format 10 pulses carried four values. Only their pitch is kept, so the
+        // operators that worked on the others go; pulses run through the gaps.
+        if (version == 10) {
+            const bool shapes = op == Op::Add || op == Op::Mult || op == Op::Mod || op == Op::Count || op == Op::Random || op == Op::Drunk;
+            long long on = 0;
+            if (shapes && !get_int(c, "on", 0, 3, on, err)) {
+                err = where + err;
+                return false;
+            }
+            if (op_str == "PATCH" || on != 0) continue;
+        }
         if (op == Op::Empty) {
             err = where + "unknown op \"" + op_str + "\"";
             return false;
@@ -324,7 +443,7 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
         }
         int mount = static_cast<int>(d - "NESW");
         const OpInfo& in = info(op);
-        if (op == Op::Count && param == 0) param = in.def; // pre-limit COUNT patches
+        if (op == Op::Count && param == 0 && version < 10) param = 128; // pre-limit COUNT patches
         if (version == 1 && op == Op::Turn) {             // its heading becomes its mounting
             if (param < 0 || param > 3) {
                 err = where + "TURN heading " + std::to_string(param) + " out of range";
@@ -335,22 +454,35 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
         }
         // Before format 9 there were two shared FX targets (feedback, reverb
         // return) ahead of the part controls; format 3 had only those two.
-        const int max = op != Op::Control || version >= 9 ? in.max
-                        : version == 3                    ? 1
-                                                          : 2 + static_cast<int>(kPartCount) * kPartControlCount - 1;
-        if (param < in.min || param > max) {
+        const OldRange range = version >= 10 ? OldRange{in.min, in.max} : old_range(op);
+        // Formats before 12 had five controls per part.
+        constexpr int kOldPartControls = 5;
+        const int shared = version >= 9 ? static_cast<int>(kFxTargetCount) : 2;
+        const int max = op != Op::Control || version >= 13 ? range.max
+                        : version == 12 ? kControlCount - 1
+                        : version == 3 ? 1 : shared + static_cast<int>(kPartCount) * kOldPartControls - 1;
+        if (param < range.min || param > max) {
             err = where + "param " + std::to_string(param) + " out of range for " + in.name;
             return false;
         }
         if (op == Op::Control && version < 9)
             param = param == 0 ? static_cast<int>(DelayFeedback) : param == 1 ? static_cast<int>(ReverbLevel) : param - 2 + kFxTargetCount;
+        if (op == Op::Control && version < 12 && param >= kFxTargetCount) {
+            const int old = static_cast<int>(param) - kFxTargetCount;
+            param = part_control(static_cast<Part>(old / kOldPartControls), static_cast<PartControl>(old % kOldPartControls));
+        }
+        if (version < 10) param = converted_param(op, static_cast<int>(param));
         Cell& cell = w.at(static_cast<int>(x), static_cast<int>(y));
         if (cell.op != Op::Empty) {
             err = where + "duplicate cell at " + std::to_string(x) + "," + std::to_string(y);
             return false;
         }
-        cell.op = op;
+        cell = make_cell(op);
         cell.mount = static_cast<uint8_t>(mount);
+        if (op == Op::Control && version < 13) { // one target, moved by any color: green now
+            w.control(static_cast<int>(x), static_cast<int>(y), mount, static_cast<int>(param));
+            continue;
+        }
         cell.param = static_cast<int32_t>(param);
         cell.octave = static_cast<uint8_t>(octave);
         cell.option = static_cast<uint8_t>(option);
@@ -358,7 +490,7 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
             cell.part = legacy_part(static_cast<int>(param));
             if (version >= 3) {
                 long long part, length;
-                if (!get_int(c, "part", 0, part_count(op) - 1, part, err) || !get_int(c, "length", 0, 32, length, err)) {
+                if (!get_int(c, "part", 0, kPartCount - 1, part, err) || !get_int(c, "length", 0, 32, length, err)) {
                     err = where + err;
                     return false;
                 }
@@ -370,31 +502,72 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
                 cell.length = static_cast<uint8_t>(length);
             }
         }
-        if (op == Op::Chord) {
+        if (chord) {
             long long voicing;
-            if (!get_int(c, "voicing", 0, kChordVoicingCount - 1, voicing, err)) {
+            if (!get_int(c, "voicing", 0, 1, voicing, err)) {
                 err = where + err;
                 return false;
             }
-            cell.voicing = static_cast<ChordVoicing>(voicing);
+            if (voicing == 1) cell.morph = 26; // OPEN: the middle note an octave up
+            chords.emplace_back(static_cast<int>(x), static_cast<int>(y));
         }
-        if (op == Op::Drunk) {
+        if (find_setting(cell, Field::Span)) {
             long long span;
-            if (!get_int(c, "span", kSpanMin, kSpanMax, span, err)) {
+            if (!get_int(c, "span", kSpanMin, version >= 10 ? kSpanMax : 32, span, err)) {
                 err = where + err;
                 return false;
             }
             cell.span = static_cast<uint8_t>(span);
         }
-        if (version >= 7 && op == Op::Source) {
-            long long emit;
-            if (!get_int(c, "emit", kEmitMin, kEmitMax, emit, err)) {
+        if (version >= 14 && op == Op::Paint) {
+            long long fill;
+            if (!get_int(c, "fill", 0, kPaintTrigCount - 1, fill, err)) {
                 err = where + err;
                 return false;
             }
-            cell.emit = static_cast<int16_t>(emit);
+            cell.fill = static_cast<uint8_t>(fill);
         }
-        if (version >= 7 && in.modulatable && nudgeable(op)) {
+        if (op == Op::Cycle || op == Op::Splash) {
+            long long color;
+            if (!get_int(c, "color", 0, kColorCount - 1, color, err)) {
+                err = where + err;
+                return false;
+            }
+            cell.emit.color = static_cast<Color>(color);
+        }
+        if (version >= 11 && (op == Op::Source || (op == Op::Paint && version < 14))) {
+            long long color, trig;
+            if (!get_int(c, "color", 0, version >= 13 ? kColorCount - 1 : version == 12 ? 3 : 2, color, err) || !get_int(c, "trig", 0, 1, trig, err)) {
+                err = where + err;
+                return false;
+            }
+            // Format 11 had LOUDNESS (1) and TIMBRE (2); TIMBRE does both now.
+            if (version == 11 && color == 2) color = static_cast<int>(Color::Purple);
+            if (op == Op::Paint) cell.param = static_cast<int32_t>(color), cell.fill = trig ? MakePlay : MakeSilent;
+            else cell.emit = Signal(0, static_cast<Color>(color), trig != 0);
+        }
+        if (version == 10 && op == Op::Source) {
+            std::string emit; // four digits, pitch first
+            if (!get_str(c, "emit", emit, err)) {
+                err = where + err;
+                return false;
+            }
+            const int v = emit.empty() ? -1 : digit_value(emit[0]);
+            if (v < 0) {
+                err = where + "bad emit \"" + emit + "\"";
+                return false;
+            }
+            cell.emit.value = static_cast<int8_t>(v);
+        }
+        if (version >= 7 && version != 10 && op == Op::Source) {
+            long long emit;
+            if (!get_int(c, "emit", version >= 11 ? 0 : -127, version >= 11 ? kTop : 127, emit, err)) {
+                err = where + err;
+                return false;
+            }
+            cell.emit.value = static_cast<int8_t>(floor_mod(emit, kDigits));
+        }
+        if (version >= (op == Op::Paint ? 12 : 7) && find_setting(cell, Field::Side)) {
             long long nudge;
             if (!get_int(c, "nudge", 0, 1, nudge, err)) {
                 err = where + err;
@@ -402,8 +575,49 @@ bool world_from_json(const std::string& json, World& out, std::string& err) {
             }
             cell.nudge = static_cast<uint8_t>(nudge);
         }
+        if (version >= 13) {
+            if (plays_notes(op)) {
+                long long pitch;
+                if (!get_int(c, "pitch", 0, kTop, pitch, err)) {
+                    err = where + err;
+                    return false;
+                }
+                cell.pitch = static_cast<int8_t>(pitch);
+                for (const MacroKey& m : kMacros) {
+                    long long value;
+                    if (c.obj.find(m.key) == c.obj.end()) continue;
+                    if (!get_int(c, m.key, 0, kTop, value, err)) {
+                        err = where + err;
+                        return false;
+                    }
+                    cell.*m.value = static_cast<int8_t>(value);
+                }
+            }
+            cell.listen = no_colors();
+            const auto listen = c.obj.find("listen");
+            if (listen != c.obj.end()) {
+                for (const auto& entry : listen->second.obj) {
+                    long long color;
+                    if (chord && entry.first == "voicing") continue;
+                    if (!get_int(listen->second, entry.first.c_str(), 0, kColorCount - 1, color, err)) {
+                        err = where + err;
+                        return false;
+                    }
+                    const Setting* match = nullptr;
+                    for (const Setting& setting : settings(cell))
+                        if (setting.listens && entry.first == field_key(setting.field)) match = &setting;
+                    if (!match) {
+                        err = where + "nothing called " + entry.first + " can listen";
+                        return false;
+                    }
+                    cell.color(match->field) = static_cast<int8_t>(color);
+                }
+            }
+        }
     }
+    if (version < 15) convert_tracks(w, chords);
     out = std::move(w);
+    if (file_version) *file_version = static_cast<int>(version);
     return true;
 }
 
@@ -430,7 +644,7 @@ bool save_world(const std::string& path, const World& w, std::string& err) {
     return true;
 }
 
-bool load_world(const std::string& path, World& out, std::string& err) {
+bool load_world(const std::string& path, World& out, std::string& err, int* version) {
     err.clear();
     FILE* f = std::fopen(path.c_str(), "r");
     if (!f) {
@@ -446,7 +660,7 @@ bool load_world(const std::string& path, World& out, std::string& err) {
         err = "file too large";
         return false;
     }
-    return world_from_json(json, out, err);
+    return world_from_json(json, out, err, version);
 }
 
 std::string slot_path(const std::string& autosave, int slot) {

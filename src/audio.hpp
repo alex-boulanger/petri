@@ -1,6 +1,8 @@
 #pragma once
 
+#include "resonator.hpp"
 #include "sim.hpp"
+#include "textures.hpp"
 
 #include <array>
 #include <atomic>
@@ -9,8 +11,6 @@
 #include <vector>
 
 namespace spore {
-
-const char* preset_name(Part part, int preset);
 
 // The clock thread publishes complete blocks of controls and triggers. The
 // audio callback owns all DSP state and consumes the queue at buffer boundaries.
@@ -36,15 +36,21 @@ private:
     struct Voice {
         bool active = false, attacking = false, just_started = false;
         uint8_t key = 0;
+        Engine engine = Fm;
         uint32_t gate = 0;
-        float phase = 0, phase2 = 0, drift = 0, increment = 0, ratio = 0;
+        float phase = 0, phase2 = 0, increment = 0, ratio = 0;
         float env = 0, attack = 0, decay = 0, sustain = 0, release = 0;
-        float brightness = 0, mod = 0, mod_decay = 0, filter = 0, filter_state = 0;
+        uint32_t started = 0; // counts notes, to find the oldest voice
+        float mod = 0, mod_decay = 0, filter_state = 0;
         float last = 0, fade = 0;
+        // Low-pass: the note's own FILTER, or the part's when `own_cut` is below 0.
+        float own_cut = -1, cut = 1, cut_state = 0;
+        float bite = 0, feedback = 0; // FM: TIMBRE's steady depth, on top of `mod`, and MORPH
+        float gain = 1;               // evens out the engines
     };
     struct Mix {
         Stereo gain{};
-        float delay = 0, reverb = 0, cutoff = 1;
+        float delay = 0, reverb = 0, cutoff = 1; // `cutoff` is only used as a target: the voices glide to it
     };
     // A ring buffer: push() one sample; tap(1) is the newest, tap(size) the
     // oldest.
@@ -68,7 +74,8 @@ private:
     void clear();
     void consume();
     float sine(float phase) const;
-    float voice_sample(Voice& voice, Part part);
+    float voice_sample(size_t index);
+    float cut_coefficient(float amount) const; // FILTER, 0-1, as a one-pole step
     Stereo effects(const Stereo& delay_in, const Stereo& room_in);
     Stereo echo(const Stereo& in);
     Stereo plate(float in);
@@ -76,7 +83,7 @@ private:
 
     static constexpr unsigned kQueueSize = 32;
     static constexpr size_t kSineSize = 2048;
-    static constexpr std::array<size_t, kPartCount + 1> kVoiceOffsets{0, 4, 8, 10, 12};
+    static constexpr size_t kVoices = 4; // per track
     std::array<Batch, kQueueSize> queue_{};
     std::atomic<unsigned> head_{0}, tail_{0};
     std::atomic<uint64_t> transport_{0}; // upper bits count hard clears, lower bits invalidate queued batches
@@ -84,13 +91,17 @@ private:
 
     int rate_ = 0;
     SoundSettings settings_;
-    std::array<Voice, kVoiceOffsets.back()> voices_{};
+    std::array<Voice, kVoices * kPartCount> voices_{};
+    // Each voice has one of each, as any track can use any engine.
+    std::array<Resonator, kVoices * kPartCount> resonators_;
+    std::array<ChordVoice, kVoices * kPartCount> chords_;
+    std::array<NoiseVoice, kVoices * kPartCount> noises_;
     std::array<Mix, kPartCount> mix_{}, mix_target_{};
-    std::array<float, kPartCount> filter_state_{};
     float master_ = 1, master_target_ = 1;
     bool master_ready_ = false;
     std::array<float, kSineSize + 1> sine_{};
     std::array<float, 128> pitch_increment_{};
+    uint32_t started_ = 0;
     uint32_t noise_ = 0xD6A9E23Bu;
     float slew_ = 0, steal_fade_ = 0;
     // Delay (ADR 0005 §2): one stereo buffer, two taps crossfaded on a

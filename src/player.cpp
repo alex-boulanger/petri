@@ -96,7 +96,11 @@ int64_t Player::update(int64_t now) {
             if (midi_) {
                 for (const Note& n : last_.notes) {
                     const int64_t duration = n.length ? len * n.length : len * sim_.world().gate / 100;
-                    midi_->note_on(n.channel, n.pitch, next_tick_ + duration);
+                    // TIMBRE is also how hard a note is played: I (18) is the
+                    // normal 100, Z is 127.
+                    const int velocity = n.timbre < 0 ? 100 : n.timbre <= 18 ? std::max(1, n.timbre * 100 / 18)
+                                                              : 100 + (n.timbre - 18) * 27 / 17;
+                    midi_->note_on(n.channel, n.pitch, next_tick_ + duration, static_cast<uint8_t>(velocity));
                 }
             }
             if (audio_ && !publish_audio(&last_)) pause("Audio queue full: paused");

@@ -6,6 +6,17 @@ Notable changes to Spore. The format follows [Keep a Changelog](https://keepacha
 
 ### Added
 
+- Four equal tracks that can each use any engine: FM, STRING, MODAL, CHORD or NOISE. CHORD plays whole chords in the scale from one NOTE, and NOISE is wind, rain and ticks ([ADR 0011](docs/adr/0011-tracks-and-engines.md)). New demos `chord` and `noise`. Patch format v15.
+- CYCLE, SPLASH and SORT give pulses colors in turn, at random, or send one color aside. BEAT fills evenly spread pulses and makes the rest outlines. Four demos show them. Patch format v14.
+- Six pulse colors, and settings that listen to them: every block's menu lists all its settings, and X gives one a color, so pulses of that color change it ([ADR 0010](docs/adr/0010-settings-listen-to-colors.md)). Patch format v13. Older CONTROLs now react to green pulses only.
+- NOTE has its own PITCH, TIMBRE, MORPH, HARMO, DECAY and FILTER, or uses its track's.
+- Pulse colors: by default a pulse changes a note's pitch (green), timbre (purple), morph (blue), harmo (yellow), decay (red) or filter (pink). Filled pulses play; outlines only set the sound for the next notes. NOTE takes all of them from any side, and routes are drawn in the color they carry ([ADR 0008](docs/adr/0008-pulse-colors.md)).
+- Two new engines, STRING and MODAL, replace the old inharmonic pluck. Every track has HARMO, TIMBRE and MORPH knobs, which CONTROL can move ([ADR 0009](docs/adr/0009-engines-and-macros.md)).
+- Notches mark the sides where a pulse changes a block's number, and the new number flashes when it does.
+- PAINT, an operator that changes the color of pulses. A pulse into its side picks the color.
+- New demos: `rhythm`, `morph`, `harmo`, `paint` and `warp`. `meet` and `switch` are reworked, and `drunk` is gone.
+- Two themes, SUN (light, default) and NIGHT (dark). PAPER and VOLT are gone.
+- MENU → NEW PATCH starts an empty patch. It asks again only if the current one isn't saved.
 - Eight save slots in MENU → PATCHES, shown as small maps, with the demos on a second tab. It replaces LOAD ([ADR 0006](docs/adr/0006-save-slots.md)).
 - A long, modulated plate reverb with DECAY (0.5–20 s, FREEZE at 100) and TONE; a delay with PING-PONG, STEREO and TAPE modes, tempo-synced TIME, TONE, LEVEL and runaway-safe FEEDBACK. All of them are CONTROL targets ([ADR 0005](docs/adr/0005-effects-and-mixer-pages.md)). Patch format v9.
 - Solo (X) on the MIX and SOUND pages.
@@ -24,8 +35,15 @@ Notable changes to Spore. The format follows [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Every value is now one character, 0–9 then A–Z, in operators, pulses and the mixer. Arithmetic wraps past Z instead of going negative or saturating, PITCH climbs from the NOTE's octave, and 0 counts as 1 for counts and lengths. Older patches are converted but may play differently; the original autosave is kept beside it, e.g. as `world.json.v9`.
 - The README now introduces Spore to players. A new [guide](docs/GUIDE.md) covers a first patch, the buttons, mixing and saving, and the technical sections moved to [Developing Spore](docs/DEVELOPING.md).
 - MIX, SOUND and FX are separate MENU entries. MIX and SOUND show a column per part with bars, flash a part's name when it plays, and use the same buttons everywhere: L1/R1 change page, L2/R2 choose the part (or the FX setting), Up/Down the row, Left/Right the value, A mutes, X solos. THEME, INFO STRIP and CONTROLS move to MENU → SETTINGS.
+- The CHORD block is gone: pick the CHORD engine for a NOTE's track. The TONE, PLUCK, DRONE and PERCUSSION parts are gone too. Old patches open with the closest engines, but drones and drums sound different, and chords no longer go out over MIDI.
+- PAINT keeps pulses filled or outlined as they were; its TRIG can still force either. Saved PAINTs keep their setting.
+- The block list splits SHAPE into MATH and COLOR.
+- CONTROL gives each knob of a delay, reverb or track its own color, instead of moving one target.
+- The cursor is black or white, and a playing note inverts: the accent color would clash with the pulse colors.
+- The terminal version picks a setting with `;` and `:`, then changes it with `[ ]` and its color with `'`.
 - The output stage is linear up to −3 dBFS and only rounds off peaks; before, every sample was slightly compressed. MASTER is now OUTPUT on the FX page.
 - CONTROL's destination cycles DELAY, REVERB and the four parts instead of SHARED FX and the parts.
 - `stress` is back in the load list, for audio profiling on the Brick.

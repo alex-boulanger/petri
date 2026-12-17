@@ -28,7 +28,7 @@ Machine pulse() {
 Machine melody() {
     Machine m{"melody", "SOURCE -> COUNT -> MOD 7 -> NOTE: ascending scale, repeating.", World{}};
     m.world.set(1, 3, Op::Source, E, 2);
-    m.world.set(3, 3, Op::Count);
+    m.world.set(3, 3, Op::Count, E, 35);
     m.world.set(5, 3, Op::Mod, E, 7);
     m.world.set(7, 3, Op::Note, E, 1);
     m.cx = 5, m.cy = 3;
@@ -62,7 +62,7 @@ Machine echo() {
     w.set(5, 4, Op::Fork, E, 0);   // branch R: south
     w.set(8, 4, Op::Note, E, 1); // dry
     w.set(5, 6, Op::Delay, S, 3);
-    w.set(5, 7, Op::Chance, S, 70);
+    w.set(5, 7, Op::Chance, S, 25);
     w.set(5, 8, Op::Add, S, 4);
     w.set(5, 10, Op::Note, S, 1, 4, 1); // wet, keeps the pulse
     m.cx = 5, m.cy = 6;
@@ -88,7 +88,7 @@ Machine starter() {
               World{}};
     World& w = m.world;
     w.set(0, 1, Op::Source, E, 2);
-    w.set(2, 1, Op::Count);
+    w.set(2, 1, Op::Count, E, 35);
     w.set(4, 1, Op::Mod, E, 7);
     w.set(6, 1, Op::Note, E, 1);
 
@@ -110,14 +110,14 @@ Machine ambient() {
     w.bpm = 66;
     w.root = 2;
     w.scale = Scale::MinorPenta;
-    w.sound.parts[Tone] = {0, 30, 55, 55, false, 21, 33, kPartPanDefaults[Tone]};
-    w.sound.parts[Pluck] = {0, 46, 63, 66, false, 54, 60, kPartPanDefaults[Pluck]};
-    w.sound.parts[Drone] = {1, 35, 75, 38, false, 12, 38, kPartPanDefaults[Drone]};
-    w.sound.parts[Percussion] = {0, 33, 38, 35, false, 25, 16, kPartPanDefaults[Percussion]};
+    w.sound.parts[Track1] = {0, 50, 30, 50, 55, 55, false, 21, 33, kPartPanDefaults[Track1]};
+    w.sound.parts[Track2] = {String, 50, 46, 50, 63, 66, false, 54, 60, kPartPanDefaults[Track2]};
+    w.sound.parts[Track3] = {Noise, 50, 35, 50, 75, 38, false, 12, 38, kPartPanDefaults[Track3]};
+    w.sound.parts[Track4] = {Noise, 50, 33, 50, 38, 35, false, 25, 16, kPartPanDefaults[Track4]};
 
     w.set(1, 2, Op::Source, E, 13);
     w.set(3, 2, Op::Count, E, 5);
-    w.set(5, 2, Op::Chance, E, 76);
+    w.set(5, 2, Op::Chance, E, 27);
     w.set(8, 2, Op::Note, E, 1, 3, 1);
     w.at(8, 2).length = 4;
 
@@ -126,9 +126,9 @@ Machine ambient() {
     w.set(6, 5, Op::Fork, E);
     w.set(9, 5, Op::Note, E, 3, 4, 1);
     w.at(9, 5).length = 2;
-    w.set(6, 7, Op::Mult, S, 16);
-    w.set(6, 8, Op::Add, S, 20);
-    w.set(6, 9, Op::Control, S, DelayFeedback);
+    w.set(6, 7, Op::Mult, S, 6);
+    w.set(6, 8, Op::Add, S, 7);
+    w.control(6, 9, S, DelayFeedback);
 
     w.set(1, 10, Op::Source, E, 29);
     w.set(4, 10, Op::Note, E, 2, 3, 1);
@@ -136,7 +136,7 @@ Machine ambient() {
 
     w.set(9, 8, Op::Source, E, 11);
     w.set(11, 8, Op::Count, E, 3);
-    w.set(13, 8, Op::Chance, E, 64);
+    w.set(13, 8, Op::Chance, E, 22);
     w.set(15, 8, Op::Note, E, 10, 2, 1);
     m.cx = 8;
     m.cy = 2;
@@ -153,9 +153,9 @@ Machine crossing() {
     w.bpm = 84;
     w.root = 2;
     w.scale = Scale::MinorPenta;
-    w.sound.parts[Pluck].delay = 60;
-    w.sound.parts[Drone].preset = 1;
-    w.sound.parts[Drone].level = 40;
+    w.sound.parts[Track2].delay = 60;
+    w.sound.parts[Track3].engine = Noise;
+    w.sound.parts[Track3].level = 40;
 
     w.set(2, 4, Op::Source, E, 19);
     w.set(4, 4, Op::Count, E, 5);
@@ -163,10 +163,10 @@ Machine crossing() {
     w.at(8, 4).length = 2;
     w.set(27, 4, Op::Turn, S);
     w.set(27, 15, Op::Fork, S, 1);
-    w.set(37, 15, Op::Mult, E, 16);
-    w.set(41, 15, Op::Add, E, 20);
-    w.set(46, 15, Op::Control, E, DelayFeedback);
-    w.set(52, 15, Op::Control, E, part_control(Tone, Pan));
+    w.set(37, 15, Op::Mult, E, 6);
+    w.set(41, 15, Op::Add, E, 7);
+    w.control(46, 15, E, DelayFeedback);
+    w.control(52, 15, E, part_control(Track1, Pan));
     w.set(55, 15, Op::Note, E, 1, 4, 1);
     w.set(27, 29, Op::Note, S, 2, 3, 1);
     w.at(27, 29).length = 32;
@@ -180,11 +180,11 @@ Machine chords() {
     World& w = m.world;
     w.bpm = 72;
     w.root = 2;
-    w.sound.parts[Tone].reverb = 55;
+    w.sound.parts[Track1].reverb = 55;
     w.set(1, 4, Op::Source, E, 12);
     w.set(4, 4, Op::Count, E, 7);
-    w.set(8, 4, Op::Chord, E, 1, 3, 1);
-    w.at(8, 4).voicing = ChordVoicing::Open;
+    w.set(8, 4, Op::Note, E, 10, 3, 1);
+    w.at(8, 4).morph = 26; // opened out
     w.at(8, 4).length = 8;
     w.set(2, 8, Op::Source, E, 19);
     w.set(4, 8, Op::Random, E, 7);

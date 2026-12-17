@@ -16,6 +16,7 @@ There was one autosaved patch, and MENU → LOAD replaced it with a demo. Anythi
   - loading, when the current patch is not empty and matches no slot or demo;
   - saving over a slot that holds something else;
   - erasing.
+- **MENU → NEW PATCH** starts an empty patch with default settings, under the same rule as loading (added after the first version).
 - **Unreadable slots** show DAMAGED. They can't be loaded, and the file stays until it is overwritten or erased.
 
 ## Consequences

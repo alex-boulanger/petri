@@ -14,11 +14,11 @@ You don't need to read music. Notes always follow the scale you choose.
 
 ## What's in it
 
-- **Four sounds:** Tone, Pluck, Drone and Percussion, with a mixer.
-- **18 kinds of block** that make, steer, change and time the pulses.
+- **Four tracks and five sound engines:** electric, plucked, struck, chords and noise, with a mixer.
+- **22 kinds of block** that make, steer, change and time the pulses.
 - **Echo and a long reverb** you can freeze, and that pulses can control.
 - **Eight save slots**, plus automatic saving.
-- **Four colour themes.**
+- **Light and dark themes.**
 
 It works on its own: no computer, phone or internet needed.
 

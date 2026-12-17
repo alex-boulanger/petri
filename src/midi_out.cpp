@@ -64,7 +64,7 @@ void MidiOut::service(int64_t now) {
     }
 }
 
-bool MidiOut::note_on(uint8_t channel, uint8_t pitch, int64_t off_at) {
+bool MidiOut::note_on(uint8_t channel, uint8_t pitch, int64_t off_at, uint8_t velocity) {
     if (!ready()) return false;
     channel &= 15;
     pitch &= 127;
@@ -74,7 +74,7 @@ bool MidiOut::note_on(uint8_t channel, uint8_t pitch, int64_t off_at) {
         active_.erase(it);
         if (!send(static_cast<uint8_t>(0x80 | channel), pitch, 0)) return false;
     }
-    if (!send(static_cast<uint8_t>(0x90 | channel), pitch, 100)) return false;
+    if (!send(static_cast<uint8_t>(0x90 | channel), pitch, velocity)) return false;
     active_.push_back({channel, pitch, off_at});
     return true;
 }

@@ -13,7 +13,7 @@ GIT_TAGGED := $(shell git tag --points-at HEAD 2>/dev/null | grep -qx 'v$(VERSIO
 BUILD_VERSION := $(VERSION)$(if $(and $(GIT_TAGGED),$(if $(GIT_DIRTY),,yes)),,$(if $(GIT_REV),+$(GIT_REV)$(GIT_DIRTY)))
 VERSION_FLAG := -DSPORE_VERSION=\"$(BUILD_VERSION)\"
 
-CORE := src/sim.cpp src/audio.cpp src/midi_out.cpp src/player.cpp src/machines.cpp src/world_io.cpp src/device_volume.cpp
+CORE := src/sim.cpp src/audio.cpp src/resonator.cpp src/textures.cpp src/midi_out.cpp src/player.cpp src/machines.cpp src/world_io.cpp src/device_volume.cpp
 APP := $(CORE) src/audio_device.cpp src/tui.cpp src/gui.cpp src/mirror.cpp src/main.cpp
 PKG_CONFIG ?= pkg-config
 HEADERS := $(wildcard src/*.hpp)
@@ -34,8 +34,8 @@ run: host
 	./build/host/spore
 
 # Gamepad screen on the Mac, same render as the Brick. Restores the last
-# patch; MACHINE=selfmod starts from a reference machine instead.
-# THEME=sun|night|volt, MOCK=1 for no MIDI.
+# patch; MACHINE=meet starts from a demo instead.
+# THEME=sun|night, MOCK=1 for no MIDI.
 gui: host
 	SPORE_THEME="$(THEME)" ./build/host/spore gui $(MACHINE) $(if $(MOCK),--mock)
 

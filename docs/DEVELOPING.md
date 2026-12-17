@@ -112,7 +112,7 @@ Install with `make ship` (see [Ship to the Brick](#ship-to-the-brick)), or for a
 | left (MENU)    | mix, sound, FX, tempo, gate, key, patches, panic, settings (theme, info strip, controls), exit |
 | Volume + / −   | adjust the NextUI device volume and briefly show the level in Spore |
 
-A pulse fills its cell in the theme's signal hue with a centered value, sized like Y-revealed operator values. It steps once per tick. One 4 px dithered cell fades behind it, oriented along its travel direction. NOTE and CONTROL flash in the accent colour. There are no grid lines: a dot marks each cell and a cross every 4th. The cursor uses the palette accent. Operator icons fill their cells; holding Y temporarily replaces them with centered live values. Moving the cursor onto an operator shows its value in a bottom popin. With the cursor on an operator, a dotted route shows where its output goes, up to the first operator or the grid edge. A solid plug before the target means the pulse arrives as data, a split plug means it sets a value input; a dim route without a plug feeds nothing. Large Play, Pause, Stop and title-case value popins appear at the bottom. A button with an unknown number shows `BUTTON n NOT MAPPED`; the mapping is in `joy_button` in `src/gui.cpp`.
+A pulse fills its cell in its color with a centered value, sized like Y-revealed operator values. It steps once per tick. One 4 px dithered cell fades behind it, oriented along its travel direction. NOTE and CONTROL invert when they act. There are no grid lines: a dot marks each cell and a cross every 4th. The cursor is black or white; there is no accent color beside the six pulse colors. Operator icons fill their cells; holding Y temporarily replaces them with centered live values. Moving the cursor onto an operator shows its value in a bottom popin. With the cursor on an operator, a dotted route shows where its output goes, up to the first operator or the grid edge. A solid plug before the target means the pulse arrives as data, a split plug means it sets a value input; a dim route without a plug feeds nothing. Large Play, Pause, Stop and title-case value popins appear at the bottom. A button with an unknown number shows `BUTTON n NOT MAPPED`; the mapping is in `joy_button` in `src/gui.cpp`.
 
 On the Mac, `make gui` opens the same screen (see [Try the Brick screen on the Mac](#try-the-brick-screen-on-the-mac)).
 
@@ -132,8 +132,8 @@ The current patch is autosaved about a second after you stop editing, and again 
 - **Save slots:** MENU → PATCHES has eight, each shown as a small map of its blocks. **A** loads, **X** saves the current patch there, **Y** erases, and **L1/R1** switch to the demos. It asks for a second press only when something would be lost. Each slot is a file next to the autosave, such as `world.slot1.json`.
 - **Brick:** `/mnt/SDCARD/Tools/tg5040/Spore.pak/world.json`. `make ship` doesn't touch it.
 - **Mac:** `~/.spore-world.json`. Set `SPORE_WORLD=/path/file.json` to use another file.
-- The patch stores the grid, NOTE settings, part settings, and baseline FX values. Playback and live modulation restart from tick 0.
-- v1–v3 patches open with their original pan, filters open and the master at unity. Old FX blocks become CONTROL with the same targets. OUTPUT blocks become NOTE and keep their MIDI channels. v4 patches keep their mixer. The next patch edit saves in v9, which adds MEET, SWITCH, DRUNK, SOURCE's emitted value, NUDGE and the new FX settings. Before v9 the shared FX were delay feedback and reverb return; they map to FEEDBACK and REVERB LEVEL, and the new settings take their defaults.
+- The patch stores the grid, NOTE settings, track settings, and baseline FX values. Playback and live modulation restart from tick 0.
+- v1–v3 patches open with their original pan, filters open and the master at unity. Old FX blocks become CONTROL with the same targets. OUTPUT blocks become NOTE and keep their MIDI channels. v4 patches keep their mixer. The next patch edit saves in the current format (v15). In it a NOTE's `timbre`, `morph`, `harmo`, `decay` and `filter` are left out when it uses its track's, and `listen` maps settings to colors. Before v15, CHORD was an operator and each part had fixed sounds; [ADR 0011](adr/0011-tracks-and-engines.md) says how they load. Before v13, a CONTROL had one target that any color moved; it loads listening to green. Before v9 the shared FX were delay feedback and reverb return; they map to FEEDBACK and REVERB LEVEL, and the new settings take their defaults.
 - The gamepad screen opens older 16×12 patches in the upper-left of the larger map. The next patch edit saves the full 64×48 map. The additional cells start empty, and pulses can travel through them.
 - **Start over:** load a demo from MENU → PATCHES; it replaces the patch and gets autosaved. Or delete the file.
 - **Unreadable file** (corrupt or from a newer version): it's renamed to `world.json.bad`, kept, and Spore opens a factory patch.
@@ -153,19 +153,15 @@ In Live 12: **Settings → Link, Tempo & MIDI → Input: Spore → Track On**. T
 | Key                   | Action                                                                 |
 | --------------------- | ---------------------------------------------------------------------- |
 | arrows                | move cursor                                                            |
-| `s > y + * % # / r o = ? ~ f h & j w` | place SOURCE, TURN, FORK, ADD, MULT, MOD, COUNT, EVERY, RANDOM, NOTE, GATE, CHANCE, DELAY, CONTROL, CHORD, MEET, SWITCH, DRUNK |
-| `x`                   | rotate directional blocks. FORK branch uses `[` / `]` |
-| `k`                   | NOTE or CHORD PASS/KEEP, GATE or SWITCH branch R/L, MEET NEED 1/2 |
-| `H`                   | switch CHORD voicing |
-| `[` `]` / `{` `}`     | primary parameter ±1 / ±10                                             |
-| `e` `E`               | NOTE or CHORD octave |
+| `s > y + * % # / r o = ? ~ f & j w @ C P T M` | place SOURCE, TURN, FORK, ADD, MULT, MOD, COUNT, EVERY, RANDOM, NOTE, GATE, CHANCE, DELAY, CONTROL, MEET, SWITCH, DRUNK, PAINT, CYCLE, SPLASH, SORT, BEAT |
+| `x`                   | rotate directional blocks |
+| `;` `:`               | pick the next or previous setting of the block |
+| `[` `]` / `{` `}`     | change the picked setting ±1 / ±10                                     |
+| `'`                   | change the color the picked setting listens to |
 | `d`                   | erase                                                                  |
 | `g`                   | grab and move (arrows, Enter to drop, Esc to cancel)                   |
 | `u`                   | undo last edit (one level)                                             |
 | `i` + arrow           | inject a value-0 pulse at the cursor                                   |
-| `m`                   | SET/NUDGE on the cursor operator's value input |
-| `p` `P`               | SOURCE emitted value −1/+1 |
-| `,` `.`               | DRUNK span −1/+1 |
 | space                 | play/pause                                                             |
 | `!`                   | panic                                                                  |
 | `Z` `Z`               | reset to authored state                                                |
@@ -182,7 +178,7 @@ The SDL callback requests stereo at 48 kHz with 512 frames. Set `SPORE_AUDIO_PRO
 adb shell -t 'cd /mnt/SDCARD/Tools/tg5040/Spore.pak && SPORE_AUDIO_PROFILE=1 ./launch.sh gui stress'
 ```
 
-Press START. Run `stress` for 30 minutes on the Brick with all twelve voices, both effects at their costliest (TAPE delay, longest reverb decay), and long routes active. Switch between the close-up and overview with the mirror connected, and check the speaker and headphones. The target is zero dropouts or reported underruns and p99 below half the actual buffer duration. Set `SPORE_AUDIO_BUFFER=1024` for a second run if the 512-frame buffer misses that target.
+Press START. Run `stress` for 30 minutes on the Brick with all sixteen voices, both effects at their costliest (TAPE delay, longest reverb decay), and long routes active. Switch between the close-up and overview with the mirror connected, and check the speaker and headphones. The target is zero dropouts or reported underruns and p99 below half the actual buffer duration. Set `SPORE_AUDIO_BUFFER=1024` for a second run if the 512-frame buffer misses that target.
 
 The [POC PRD](SPORE-PRD.md) records the original MIDI design.
 
@@ -198,26 +194,32 @@ To release: move the `Unreleased` notes in [CHANGELOG.md](../CHANGELOG.md) under
 
 ## Behaviour notes
 
-Open **Tools → Spore** and press **START** to hear `first`, a single SOURCE → NOTE, on a fresh install. **MENU → PATCHES → DEMOS** has `meet` and `switch`, which show the two operators that let pulses act on each other, and `drunk`.
+Open **Tools → Spore** and press **START** to hear `first`, a single SOURCE → NOTE, on a fresh install. **MENU → PATCHES → DEMOS** has `meet` and `switch`, which show the two operators that let pulses act on each other, and `rhythm`, `morph`, `harmo`, `chord`, `noise`, `paint`, `warp`, `cycle`, `splash`, `sort` and `beat`, which show colors and trigs. **MENU → NEW PATCH** starts from an empty grid with default settings.
 
+- **Values** are one character, 0–9 then A–Z (0–35), and arithmetic wraps ([ADR 0007](adr/0007-one-scale-four-values.md)). Settings stay 0–100 inside the engine and in patch files. `digit_percent` converts them: 0 → 0, I → 50, Z → 100.
+- **A pulse** carries one value, one of six colors and a trig flag ([ADR 0008](adr/0008-pulse-colors.md)). What a color does is up to each block ([ADR 0010](adr/0010-settings-listen-to-colors.md)): `settings()` in `src/sim.cpp` lists every block's settings, and the menu, saves and pulses all use that list. To add a setting, add it there, in `get()` and `put()`, and to the saved fields. Operators change the value and keep the rest; **PAINT**, **CYCLE** and **SPLASH** change the color, and **BEAT** and PAINT's TRIG change the trig.
+  - **NOTE** holds what pulses set, until Stop. A filled pulse plays it and an outline only sets it. Everything arriving on the same tick shapes the same note.
+  - **TIMBRE, MORPH, HARMO, DECAY and FILTER** replace the track's knobs for that note. CONTROL can move the same knobs for the whole track, from the next note on.
+  - With `--midi`, TIMBRE sets the velocity (I is 100). The other sound settings are for the internal sounds only.
+  - On every other operator, a pulse in a color that no setting listens to works by side: the back is data and the notched sides set the main number. PAINT's is its color, modulo six.
+- **Engines:** STRING and MODAL are in `src/resonator.cpp`, CHORD and NOISE in `src/textures.cpp`, and FM in `src/audio.cpp`. To add one, add it to `Engine`, `engine_name()` and `default_macros()` in `src/sim.cpp`, and to the voice start and `voice_sample()` in `src/audio.cpp`. The code calls a track a part.
 - **B** opens the live overview. The D-pad moves four cells at a time there. Hold **Y** for single-cell movement. **A** opens the 16×12 close-up at the cursor. **B** returns to the previous position. In the close-up, the camera follows the cursor.
-- **NOTE** plays Tone, Pluck, Drone, or Percussion. Set the part, octave, and note length in the cell editor. Length can follow the world gate or run for up to 32 ticks. NOTE can pass or keep the pulse. Percussion uses pulse value modulo three to pick thump, rim, or brush.
-- **CHORD** plays three notes from the patch scale on Tone or Pluck. The pulse selects the root. **Triad** stacks scale degrees and **Open** lifts the middle tone an octave. The default length is four ticks.
-- **MENU → MIX, SOUND, FX** open three pages; **L1/R1** move between them ([ADR 0005](adr/0005-effects-and-mixer-pages.md)). **L2/R2** choose the part (the setting on FX), Up/Down the row, Left/Right change the value, and B goes back.
-  - **MIX** shows level, pan, filter, delay send and reverb send for each part as bars. A part's name flashes when it plays. **A** mutes the selected part and **X** solos it (solo isn't saved).
-  - The mixer filter also shapes notes that are already ringing.
-  - **SOUND** sets each part's preset, brightness and decay for the next trigger.
+- **NOTE** plays on one of the four tracks. Set the track, octave and note length in its menu. Length can follow the world gate or run for up to 32 ticks. NOTE can pass or keep the pulse.
+- **MENU → MIX, SOUND, FX** open three pages; **L1/R1** move between them ([ADR 0005](adr/0005-effects-and-mixer-pages.md)). **L2/R2** choose the track (the setting on FX), Up/Down the row, Left/Right change the value, and B goes back.
+  - **MIX** shows level, pan, filter, delay send and reverb send for each track as bars. A track's name flashes when it plays. **A** mutes the selected track and **X** solos it (solo isn't saved).
+  - The mixer filter also shapes notes that are already ringing, unless the NOTE has its own FILTER.
+  - **SOUND** sets each track's engine, HARMO, TIMBRE, MORPH and DECAY for the next note.
   - **FX** holds the shared effects and OUTPUT.
-    - **DELAY:** MODE (PING-PONG, STEREO, or TAPE with wobble and pitch-bending time changes), TIME (1/16 to 1/2, synced), FEEDBACK (from about 85 it runs away, safely), TONE and LEVEL.
-    - **REVERB** is a long plate: DECAY 0.5–20 s, where 100 is **FREEZE**, plus TONE and LEVEL.
-- **CONTROL** sets level, pan, filter or FX sends for a part, or a DELAY or REVERB setting. A pulse can change the delay TIME on the beat, or set reverb DECAY to 100 to freeze it. The incoming value clamps to 0–100 and passes straight through. Pan uses 0 for left, 50 for center, and 100 for right. Try `SOURCE → COUNT → MULT → CONTROL` to sweep pan. The mixer marks live values. A manual edit starts from the live value and saves your adjustment. Pause keeps the live settings and tails. Stop and Panic clear the tails and restore the saved mix.
+    - **DELAY:** MODE (PING-PONG, STEREO, or TAPE with wobble and pitch-bending time changes), TIME (1/16 to 1/2, synced), FEEDBACK (above U it runs away, safely), TONE and LEVEL.
+    - **REVERB** is a long plate: DECAY 0.5–20 s, where Z is **FREEZE**, plus TONE and LEVEL.
+- **CONTROL** moves the knobs of a track, the DELAY or the REVERB (MOVES), each from its own color. A pulse can change the delay TIME on the beat, or set reverb DECAY to Z to freeze it. The whole 0–Z scale covers the setting, and the pulse passes straight through. Pan uses 0 for left, I for center, and Z for right. Try `SOURCE → COUNT → MULT → CONTROL` to sweep pan. The mixer marks live values. A manual edit starts from the live value and saves your adjustment. Pause keeps the live settings and tails. Stop and Panic clear the tails and restore the saved mix.
 
 - **MEET** combines the pulses that reach it on the same tick, from its back and both sides, into one pulse going forward. **MODE** picks SUM, MAX, MIN or DIFF (largest minus smallest). With **NEED 2** it fires only when two or more arrive together, so clocks of periods 3 and 4 hit once every 12 ticks. Load `meet` to hear both.
 - **SWITCH** sends pulses forward or to its branch. Any pulse on its value input (the side opposite the branch) flips it, and it stays there until the next flip. Stop restores the position you set. Load `switch`: a slow SOURCE moves a scale between two routes, and the high notes flip a second SWITCH.
 
-- **A on an empty cell** opens the operators in rows by use: **MAKE** values, **ROUTE** pulses, **SHAPE** values, **TIME** and **SOUND**. The line under the grid says what the highlighted operator does.
-- **DRUNK** is a random walk: each pulse moves its position by up to **STEP** places, bouncing inside **SPAN**, and the pulse leaves with its own value plus the position. Load `drunk` to hear a pluck that drifts from calm to wild and back.
-- **SOURCE** emits the value set in its **EMITS** row, −127 to 127 (0 by default).
+- **A on an empty cell** opens the operators in rows by use: **MAKE** values, **ROUTE** pulses, **MATH**, **COLOR**, **TIME** and **SOUND**. The line under the grid says what the highlighted operator does.
+- **DRUNK** is a random walk: each pulse moves its position by up to **STEP** places, bouncing inside **SPAN**, and the pulse leaves with its own value plus the position. Load `harmo` to hear one under a melody.
+- **SOURCE** emits its VALUE (0 at first) in its COLOR. TRIG says whether the pulses play or only set.
 - **SIDE: NUDGE** makes a value input add to the live value instead of replacing it, wrapping around the range, so values drift and accumulate. Try a SOURCE emitting 1 into the side of an ADD set to NUDGE. See [ADR 0003](adr/0003-nudge-emit-aim.md).
 
 Pulses travel one cell per tick across the whole map. The outer edge absorbs outgoing pulses. See [ADR 0002](adr/0002-pulse-interaction-operators.md) for the operators planned next.

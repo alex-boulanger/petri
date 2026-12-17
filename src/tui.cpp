@@ -167,6 +167,8 @@ private:
         submit(e);
     }
 
+    size_t row(const Cell& c) const { return std::min(row_, std::max<size_t>(1, settings(c).size()) - 1); }
+
     void move_cursor(int dx, int dy) {
         cx_ = std::min(sim_.world().width - 1, std::max(0, cx_ + dx));
         cy_ = std::min(sim_.world().height - 1, std::max(0, cy_ + dy));
@@ -224,10 +226,10 @@ private:
             }
         }
 
-        const char* glyphs = "s>t y+*%#/ro=?~fh&jw";
+        const char* glyphs = "s>t y+*%#/ro=?~f&jw@CPTM";
         const Op ops[] = {Op::Source, Op::Turn,  Op::Turn,   Op::Empty, Op::Fork,  Op::Add,  Op::Mult, Op::Mod,
-                          Op::Count,  Op::Every, Op::Random, Op::Note, Op::Gate, Op::Chance, Op::Delay, Op::Control, Op::Chord,
-                          Op::Meet,   Op::Switch, Op::Drunk};
+                          Op::Count,  Op::Every, Op::Random, Op::Note, Op::Gate, Op::Chance, Op::Delay, Op::Control,
+                          Op::Meet,   Op::Switch, Op::Drunk, Op::Paint, Op::Cycle, Op::Splash, Op::Sort, Op::Beat};
         for (int i = 0; glyphs[i]; ++i) {
             if (k == glyphs[i] && ops[i] != Op::Empty) {
                 if (cell.op != Op::Empty) {
@@ -253,44 +255,24 @@ private:
             remember({{cx_, cy_}});
             edit(Edit::Rotate);
             break;
-        case '[': case ']': case '{': case '}':
-            if (!info(cell.op).has_param) {
-                status_ = "No parameter";
+        case ';': case ':': // which setting the next keys edit
+            row_ = static_cast<size_t>(floor_mod(static_cast<int>(row(cell)) + (k == ';' ? 1 : -1), std::max<int>(1, static_cast<int>(settings(cell).size()))));
+            break;
+        case '[': case ']': case '{': case '}': case '\'': {
+            if (settings(cell).empty()) {
+                status_ = "No settings";
                 break;
             }
-            remember({{cx_, cy_}}, true);
-            edit(Edit::Param, k == '[' ? -1 : k == ']' ? 1 : k == '{' ? -10 : 10);
+            const Setting& s = settings(cell)[row(cell)];
+            remember({{cx_, cy_}}, k != '\'');
+            Edit e{k == '\'' || is_knob(s.field) ? Edit::Listen : Edit::Change};
+            e.x = static_cast<int16_t>(cx_);
+            e.y = static_cast<int16_t>(cy_);
+            e.field = s.field;
+            e.value = k == '[' ? -1 : k == '{' ? -10 : k == '}' ? 10 : 1;
+            submit(e);
             break;
-        case 'k':
-            if (!plays_notes(cell.op) && cell.op != Op::Gate && cell.op != Op::Switch && cell.op != Op::Meet) break;
-            remember({{cx_, cy_}});
-            edit(Edit::Option);
-            break;
-        case 'm':
-            if (!info(cell.op).modulatable || !nudgeable(cell.op)) break;
-            remember({{cx_, cy_}});
-            edit(Edit::Nudge);
-            break;
-        case ',': case '.':
-            if (cell.op != Op::Drunk) break;
-            remember({{cx_, cy_}});
-            edit(Edit::Span, k == ',' ? -1 : 1);
-            break;
-        case 'p': case 'P':
-            if (cell.op != Op::Source) break;
-            remember({{cx_, cy_}}, true);
-            edit(Edit::Emit, k == 'p' ? -1 : 1);
-            break;
-        case 'e': case 'E':
-            if (!plays_notes(cell.op)) break;
-            remember({{cx_, cy_}});
-            edit(Edit::Octave, k == 'e' ? -1 : 1);
-            break;
-        case 'H':
-            if (cell.op != Op::Chord) break;
-            remember({{cx_, cy_}});
-            edit(Edit::Voicing, 1);
-            break;
+        }
         case 'd': case 127: case 8:
             if (cell.op == Op::Empty) break;
             remember({{cx_, cy_}});
@@ -336,16 +318,16 @@ private:
                 status_ = "Reset to authored state, tick 0";
             }
             break;
-        case 'b': case 'B': settings(sim_.world().bpm + (k == 'b' ? -5 : 5), -1, -1, -1); break;
-        case 'v': case 'V': settings(-1, sim_.world().gate + (k == 'v' ? -10 : 10), -1, -1); break;
-        case 'n': case 'N': settings(-1, -1, sim_.world().root + (k == 'n' ? 11 : 1), -1); break;
-        case 'c': settings(-1, -1, -1, (static_cast<int>(sim_.world().scale) + 1) % kScaleCount); break;
+        case 'b': case 'B': world_settings(sim_.world().bpm + (k == 'b' ? -5 : 5), -1, -1, -1); break;
+        case 'v': case 'V': world_settings(-1, sim_.world().gate + (k == 'v' ? -10 : 10), -1, -1); break;
+        case 'n': case 'N': world_settings(-1, -1, sim_.world().root + (k == 'n' ? 11 : 1), -1); break;
+        case 'c': world_settings(-1, -1, -1, (static_cast<int>(sim_.world().scale) + 1) % kScaleCount); break;
         case 'q': case 3: quit_ = true; break;
         default: break;
         }
     }
 
-    void settings(int bpm, int gate, int root, int scale) {
+    void world_settings(int bpm, int gate, int root, int scale) {
         const World& w = sim_.world();
         sim_.set_world_settings(bpm < 0 ? w.bpm : bpm, gate < 0 ? w.gate : gate, root < 0 ? w.root : root,
                                 scale < 0 ? w.scale : static_cast<Scale>(scale));
@@ -406,62 +388,27 @@ private:
             std::snprintf(b, sizeof(b), " data %c->%c", kDirName[opposite(c.mount)], kDirName[c.mount]);
             s += b;
         }
-        if (c.op == Op::Source && c.emit) {
-            std::snprintf(b, sizeof(b), " emits %d", c.emit);
-            s += b;
+        if (value_port(c, left_of(c.mount), r) || value_port(c, right_of(c.mount), r)) s += "  sides change " + std::string(settings(c)[0].name);
+        size_t i = 0;
+        for (const Setting& setting : settings(c)) { // name live (written) color; the selected one in brackets
+            const int live = get(r, setting.field), written = get(c, setting.field), color = c.color(setting.field);
+            const bool here = i++ == row(c);
+            s += here ? "  [" : "  ";
+            s += setting.name;
+            if (!is_knob(setting.field)) s += " " + setting_text(c, setting.field, live);
+            if (live != written) s += " (" + setting_text(c, setting.field, written) + ")";
+            if (color >= 0) s += std::string(" <") + color_name(static_cast<Color>(color));
+            if (here) s += "]";
         }
-        if (c.nudge) s += "  nudge";
-        if (in.modulatable)
-            s += c.op == Op::Gate || c.op == Op::Switch ? std::string("  value from ") + kDirName[opposite(branch_heading(c))]
-                                  : std::string("  value from either side");
-        switch (c.op) {
-        case Op::Turn: break;
-        case Op::Fork: s += c.param ? "  branch L" : "  branch R"; break;
-        case Op::Gate:
-            std::snprintf(b, sizeof(b), "  >= %d (live %d) else %c", c.param, r.param, c.option ? 'L' : 'R');
-            s += b;
-            break;
-        case Op::Count: std::snprintf(b, sizeof(b), "  counter %d", r.counter); s += b; break;
-        case Op::Drunk:
-            std::snprintf(b, sizeof(b), "  step %d (live %d) at %d of %d", c.param, r.param, r.counter, c.span);
-            s += b;
-            break;
-        case Op::Meet: s += std::string("  ") + meet_mode_name(c.param) + (c.option ? "  need 2" : "  need 1"); break;
-        case Op::Switch:
-            std::snprintf(b, sizeof(b), "  %s (live %s) else %c", c.param ? "branch" : "fwd", r.param ? "branch" : "fwd",
-                          c.option ? 'L' : 'R');
-            s += b;
-            break;
-        case Op::Chord:
-        case Op::Note:
-            std::snprintf(b, sizeof(b), "  ch %d  oct %d", c.param, c.octave);
-            s += b;
-            if (c.op == Op::Chord) s += std::string("  ") + voicing_name(c.voicing);
-            break;
-        case Op::Control: {
-            const Part target = control_part(c.param);
-            if (target != kPartCount) s += std::string("  ") + part_name(target);
-            s += std::string("  ") + control_name(c.param);
-            break;
-        }
-        case Op::Empty: break;
-        default: std::snprintf(b, sizeof(b), "  param %d (live %d)", c.param, r.param); s += b;
-        }
+        if (c.op == Op::Count || c.op == Op::Drunk || c.op == Op::Beat) s += std::string("  at ") + digit(r.counter);
         if (c.op == Op::Every) {
             std::snprintf(b, sizeof(b), "  hits %llu", static_cast<unsigned long long>(r.hits));
             s += b;
         }
         if (r.has_input) {
-            std::snprintf(b, sizeof(b), "  last in %d", r.last_input);
-            s += b;
+            s += std::string("  last in ") + digit(r.last_input.value);
             if (c.op == Op::Note)
-                s += " = " + note_name(pitch(r.last_input, sim_.world().root, sim_.world().scale, c.octave));
-            if (c.op == Op::Chord) {
-                s += " =";
-                const World& w = sim_.world();
-                for (uint8_t key : chord_pitches(r.last_input, w.root, w.scale, c.octave, c.voicing))
-                    s += " " + note_name(key);
-            }
+                s += " = " + note_name(pitch(r.pitch, sim_.world().root, sim_.world().scale, r.octave));
         }
         return s;
     }
@@ -489,7 +436,7 @@ private:
         if (!player_.fault().empty()) out += "  \x1b[38;5;196m" + player_.fault() + "\x1b[0m";
         out += "\x1b[K\r\n" + inspector() + "\x1b[K\r\n";
         out += "\x1b[38;5;180m" + status_ + "\x1b[0m\x1b[K\r\n\r\n";
-        out += "\x1b[38;5;245marrows move   place: s > y + * % # / r o = ? ~   x rotate   [ ] param  { } x10   e E octave   k keep/branch\x1b[K\r\n";
+        out += "\x1b[38;5;245marrows move   place: s > y + * % # / r o = ? ~ @ C P T M   x rotate   ; : pick setting   [ ] change it  { } x10   ' its color\x1b[K\r\n";
         out += "d erase   g move   u undo   i+arrow inject   space play/pause   ! PANIC   Z reset\x1b[K\r\n";
         out += "b B tempo   v V gate   n N root   c scale   q quit\x1b[0m\x1b[K\r\n\x1b[J";
         std::fwrite(out.data(), 1, out.size(), stdout);
@@ -501,6 +448,7 @@ private:
     Player player_;
     const Machine& machine_;
     int cx_ = 0, cy_ = 0, gx_ = 0, gy_ = 0;
+    size_t row_ = 0; // the setting being edited
     bool grab_ = false, inject_ = false, quit_ = false, confirm_reset_ = false;
     UndoStep undo_;
     std::vector<uint8_t> trail_;

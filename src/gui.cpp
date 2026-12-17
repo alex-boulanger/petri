@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -54,23 +55,25 @@ struct Rgb {
 };
 struct Palette {
     const char* name;
-    Rgb background, f_high, f_med, f_low, f_inv, b_high, b_med, b_low, b_inv;
+    Rgb background, f_high, f_med, f_low, f_inv, b_high, b_med, b_low;
+    Rgb purple, blue, yellow, red, pink; // pulse colors beside f_med, the green one
+    // There is no accent color: beside six pulse colors, highlights invert (ADR 0010).
 };
 constexpr Rgb hex(uint32_t v) { return {static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)}; }
 const Palette kPalettes[] = {
-    // light: vermilion pulses, cobalt accent
-    {"PAPER", hex(0xF2EDE1), hex(0x141414), hex(0xC02F17), hex(0xB3A992), hex(0xF2EDE1),
-     hex(0x141414), hex(0xDCD5C6), hex(0xFBF8F1), hex(0x1C4FD6)},
-    // light, daylight contrast: emerald pulses, magenta accent
+    // light, daylight contrast: emerald as green
     {"SUN", hex(0xFFFFFF), hex(0x000000), hex(0x007F5A), hex(0xA9A9A9), hex(0xFFFFFF),
-     hex(0x000000), hex(0xE2E2E2), hex(0xF4F4F4), hex(0xD10F78)},
-    // dark: mint pulses, orange accent
+     hex(0x000000), hex(0xE2E2E2), hex(0xF4F4F4), hex(0x6A35D9), hex(0x1597E5), hex(0xF0A500), hex(0xD8341C), hex(0xF08CC8)},
+    // dark: mint as green
     {"NIGHT", hex(0x0F1115), hex(0xF2F2EC), hex(0x3FE0B5), hex(0x40464F), hex(0x0F1115),
-     hex(0xF2F2EC), hex(0x2A2E36), hex(0x1A1D23), hex(0xFF8B3D)},
-    // dark indigo: pink pulses, acid-lime accent
-    {"VOLT", hex(0x15122A), hex(0xEEEAFF), hex(0xFF5CA8), hex(0x48416E), hex(0x15122A),
-     hex(0xEEEAFF), hex(0x2E2950), hex(0x1F1B3A), hex(0xD4FF3B)},
+     hex(0xF2F2EC), hex(0x2A2E36), hex(0x1A1D23), hex(0x9A62FF), hex(0x45AEFF), hex(0xFFD84A), hex(0xFF5542), hex(0xFF8AE0)},
 };
+Rgb pulse_hue(const Palette& t, Color c) {
+    const Rgb hues[kColorCount] = {t.f_med, t.purple, t.blue, t.yellow, t.red, t.pink};
+    return hues[static_cast<size_t>(c)];
+}
+// Dark or light, whichever reads better on `c`.
+Rgb ink_on(Rgb c) { return c.r * 3 + c.g * 6 + c.b > 1150 ? hex(0x111111) : hex(0xF6F2E8); }
 constexpr int kPaletteCount = sizeof(kPalettes) / sizeof(kPalettes[0]);
 
 // ---- Icons: pixel art on the same 4 px grid as the font and the dither ----
@@ -186,6 +189,71 @@ const char* kIconDrunk = // a random walk, drawn as a step plot
     "XXX..XXXXXX."
     ".....XXXXXX."
     "............";
+const char* kIconPaint = // a drop; its core shows the color it gives
+    ".....XX....."
+    "....XXXX...."
+    "....XXXX...."
+    "...XX..XX..."
+    "..XX....XX.."
+    "..XX....XX.."
+    ".XX......XX."
+    ".XX......XX."
+    ".XX......XX."
+    ".XX......XX."
+    "..XXX..XXX.."
+    "...XXXXXX...";
+const char* kIconCycle = // going round; its core is the next color
+    "...XXXXX..XX"
+    "..XXXXXXX.XX"
+    ".XX....XXXXX"
+    "XX......XXXX"
+    "XX.......XXX"
+    "XX.........."
+    "XX.........."
+    "XX........XX"
+    "XX.......XXX"
+    ".XX.....XXX."
+    "..XXXXXXXX.."
+    "...XXXXXX...";
+const char* kIconSplash = // a splat; its core is the last color
+    ".....XX....."
+    ".XX..XX..XX."
+    ".XX......XX."
+    "............"
+    "............"
+    "XX........XX"
+    "XX........XX"
+    "............"
+    "............"
+    ".XX......XX."
+    ".XX..XX..XX."
+    ".....XX.....";
+const char* kIconSort = // data heading E; the color in its core leaves S
+    "........XX.."
+    "XXXXXXXXXXXX"
+    "XXXXXXXXXXXX"
+    "........XX.."
+    "............"
+    "............"
+    "............"
+    "............"
+    "..XXXXXXXX.."
+    "...XXXXXX..."
+    "....XXXX...."
+    ".....XX.....";
+const char* kIconBeat = // one filled pulse among outlines
+    "XXXXX..XXXXX"
+    "XXXXX..X...X"
+    "XXXXX..X...X"
+    "XXXXX..X...X"
+    "XXXXX..XXXXX"
+    "............"
+    "............"
+    "XXXXX..XXXXX"
+    "X...X..X...X"
+    "X...X..X...X"
+    "X...X..X...X"
+    "XXXXX..XXXXX";
 const char* kIconSource =
     "....XXXX...."
     "..XXXXXXXX.."
@@ -303,19 +371,6 @@ const char* kIconNoteKeep = // the note lands on a floor and stays
     "..XXXXX....."
     "............"
     "XXXXXXXXXXXX";
-const char* kIconChord =
-    ".........XX."
-    ".........XX."
-    "......XXXXX."
-    ".....XXXXXX."
-    ".....XXX.XX."
-    "...XXXXXXXX."
-    "..XXXXXXXXX."
-    "..XXX....XX."
-    "..XXXXXXXXX."
-    ".XXXXXXXXXX."
-    ".XXXX......."
-    "............";
 const char* kIconControl =
     "............"
     "...XX......."
@@ -413,6 +468,25 @@ public:
             for (int c = 0; c < n; ++c)
                 if (icon_px(bm, n, from, dir, mirror, r, c)) fill(x + c * scale, y + r * scale, scale, scale);
     }
+    // A pulse `size` px square: filled if it plays, an outline if it only sets.
+    void pulse(int x, int y, int size, const Signal& s, Rgb hue, Rgb inside) {
+        color(hue);
+        fill(x, y, size, size);
+        if (s.trig) return;
+        const int edge = std::max(4, size / 10);
+        color(inside);
+        fill(x + edge, y + edge, size - 2 * edge, size - 2 * edge);
+    }
+    // The middle of an icon that has a color, filled or not as its pulses are.
+    void pulse_core(int px, int py, Op op, const Signal& s, Rgb hue, Rgb inside) {
+        const int x = px + 24, y = py + (op == Op::Paint ? 32 : 24);
+        color(hue);
+        fill(x + 4, y, 8, 16);
+        fill(x, y + 4, 16, 8);
+        if (s.trig) return;
+        color(inside);
+        fill(x + 4, y + 4, 8, 8);
+    }
     // Operator icon centered in the 64 px box at (x, y). `variant` is the
     // L branch for FORK and GATE, KEEP for NOTE, NEED 2 for MEET, branch and
     // position for SWITCH (see icon_variant).
@@ -437,11 +511,12 @@ public:
         case Op::Every: bm = kIconEvery; break;
         case Op::Random: bm = kIconRandom; break;
         case Op::Drunk: bm = kIconDrunk; break;
+        case Op::Paint: bm = kIconPaint; break;
+        case Op::Cycle: bm = kIconCycle; break;
+        case Op::Splash: bm = kIconSplash; break;
+        case Op::Sort: bitmap(x, y, kIconSort, kIcon, 4, E, dir, variant != 0); return;
+        case Op::Beat: bm = kIconBeat; break;
         case Op::Note: bm = variant ? kIconNoteKeep : kIconNote; break;
-        case Op::Chord:
-            bitmap(x, y, kIconChord, kIcon, 4);
-            if (variant) fill(x, y + 44, 48, 4);
-            return;
         case Op::Chance: bm = kIconChance; break;
         case Op::Delay: bm = kIconDelay; break;
         default: return;
@@ -451,12 +526,11 @@ public:
     SDL_Renderer* r_;
 };
 
-// SWITCH shows its position: authored here, live where the grid draws it.
-int icon_variant(const Cell& c, int32_t live) {
-    if (c.op == Op::Switch) return c.option | (live ? 2 : 0);
+// SWITCH shows its position.
+int icon_variant(const Cell& c) {
+    if (c.op == Op::Switch) return c.option | (c.param ? 2 : 0);
     return c.op == Op::Fork ? c.param : c.option;
 }
-int icon_variant(const Cell& c) { return icon_variant(c, c.param); }
 
 // ---- Virtual buttons ----
 enum Btn { A, B, X, Y, L1, R1, L2, R2, Start, Select, Menu, Up, Down, Left, Right, kBtnCount };
@@ -470,16 +544,17 @@ const char kDirName[4] = {'N', 'E', 'S', 'W'};
 // operators row by row; kGroups says where each row starts.
 const Op kPalette[] = {Op::Source, Op::Count, Op::Random, Op::Drunk,              // make values
                        Op::Turn,   Op::Fork,  Op::Switch, Op::Meet,  Op::Gate,    // route pulses
-                       Op::Add,    Op::Mult,  Op::Mod,                            // shape values
-                       Op::Delay,  Op::Every, Op::Chance,                         // time and thinning
-                       Op::Note,   Op::Chord, Op::Control};                       // sound
+                       Op::Add,    Op::Mult,  Op::Mod,                            // change values
+                       Op::Paint,  Op::Cycle, Op::Splash, Op::Sort,               // change and split colors
+                       Op::Delay,  Op::Every, Op::Chance, Op::Beat,               // time, thinning and trigs
+                       Op::Note,   Op::Control};                                  // sound
 constexpr int kPaletteSize = kOpCount - 1;
 static_assert(sizeof(kPalette) / sizeof(kPalette[0]) == kPaletteSize, "every operator is in the popup");
 struct OpGroup {
     const char* name;
     int first, count;
 };
-constexpr OpGroup kGroups[] = {{"MAKE", 0, 4}, {"ROUTE", 4, 5}, {"SHAPE", 9, 3}, {"TIME", 12, 3}, {"SOUND", 15, 3}};
+constexpr OpGroup kGroups[] = {{"MAKE", 0, 4}, {"ROUTE", 4, 5}, {"MATH", 9, 3}, {"COLOR", 12, 4}, {"TIME", 16, 4}, {"SOUND", 20, 2}};
 constexpr int kGroupCount = sizeof(kGroups) / sizeof(kGroups[0]);
 constexpr int kPaletteCols = 5; // the longest row
 static_assert(kGroups[kGroupCount - 1].first + kGroups[kGroupCount - 1].count == kPaletteSize, "groups cover the popup");
@@ -507,30 +582,37 @@ const char* op_hint(Op op) {
     case Op::Mod: return "REMAINDER BY N";
     case Op::Delay: return "HOLDS N TICKS";
     case Op::Every: return "PASSES EVERY NTH";
-    case Op::Chance: return "PASSES N PERCENT";
+    case Op::Paint: return "CHANGES THE COLOR";
+    case Op::Cycle: return "COLORS IN TURN";
+    case Op::Splash: return "RANDOM COLORS";
+    case Op::Sort: return "ONE COLOR GOES ASIDE";
+    case Op::Beat: return "PLAYS N OF THE PULSES";
+    case Op::Chance: return "PASSES BY CHANCE";
     case Op::Note: return "PLAYS A NOTE";
-    case Op::Chord: return "PLAYS THREE NOTES";
     case Op::Control: return "SETS MIX OR FX";
     default: return "";
     }
 }
 
 std::string note_name(int p) { return std::string(kRoot[p % 12]) + std::to_string(p / 12 - 1); }
-// A pulse value as shown in its cell: at most 3 characters.
-std::string pulse_text(int v) { return v > 999 ? "99+" : v < -99 ? "-99" : std::to_string(v); }
+// Values on the 0-Z scale are one character everywhere (ADR 0007).
+std::string digit_text(int v) { return std::string(1, digit(v)); }
+// The 0-100 setting one digit above or below `percent`.
+int step_percent(int percent, int steps) { return digit_percent(std::clamp(percent_digit(percent) + steps, 0, kTop)); }
 int value_scale(size_t chars) { return chars == 1 ? 6 : chars == 2 ? 5 : chars == 3 ? 3 : 2; }
 
 struct CellView {
-    int32_t param, counter;
+    int32_t param, counter; // the written main number; View::world has the live one
     uint64_t hits;
     bool has_input;
-    int16_t last_input;
+    Signal last_input;
     uint8_t held_count;
 };
 
 // Copy of engine state for one frame. Live values are needed only in detail view.
 struct View {
-    World world;
+    World world; // its blocks hold their live settings
+    std::vector<int32_t> counters; // Runtime::counter, by cell
     std::array<CellView, kViewWidth * kViewHeight> rt{};
     std::vector<Pulse> pulses;
     uint64_t tick = 0;
@@ -546,32 +628,23 @@ enum class Mode { Grid, Move, Aim };
 enum class Dialog { None, OpPopup, Edit, MainMenu, Mixer, Patches, Settings, Controls };
 enum class PickFor { Place, ChangeType };
 
-enum MenuRow { kMixMenu, kSoundMenu, kFxMenu, kTempo, kGate, kRoot_, kScale, kPatches, kPanic, kSettings, kExit, kMenuRows };
+enum MenuRow { kMixMenu, kSoundMenu, kFxMenu, kTempo, kGate, kRoot_, kScale, kNewPatch, kPatches, kPanic, kSettings, kExit, kMenuRows };
 // confirm() keys of the PATCHES dialog, clear of every MenuRow.
 enum PatchConfirm { kConfirmLoad = 100, kConfirmSave, kConfirmErase };
 enum SettingsRow { kTheme, kInfo, kControls, kSettingsRows };
-enum EditRow { kMove, kValue, kEmit, kSpan, kNudge, kPart, kLength, kOctave, kVoicing, kOption, kControlPart, kControlParameter, kType, kErase };
+enum EditAction { kMove, kType, kErase, kEditActions }; // below the block's settings
 enum MixerPage { kMixPage, kSoundPage, kFxPage, kMixerPages };
 enum MixRow { kLevel, kPan, kFilter, kDelaySend, kReverbSend, kMixRows };
-enum SoundRow { kPreset, kBrightness, kDecay, kSoundRows };
+enum SoundRow { kEngine, kHarmo, kTimbre, kMorph, kDecay, kSoundRows };
 // FX rows: MODE, the seven shared targets in order, then OUTPUT (ADR 0005 §5).
 enum FxRow { kDelayMode, kFirstFxTarget, kOutput = kFirstFxTarget + kFxTargetCount, kFxRows };
 constexpr PartControl kMixControls[] = {Level, Pan, Cutoff, DelaySend, ReverbSend};
 constexpr const char* kMixLabels[] = {"LEVEL", "PAN", "FILTER", "DELAY", "REVERB"};
-constexpr const char* kSoundLabels[] = {"PRESET", "BRIGHT", "DECAY"};
-constexpr const char* kSoundNames[] = {"PRESET", "BRIGHTNESS", "DECAY"};
+constexpr const char* kSoundLabels[] = {"ENGINE", "HARMO", "TIMBRE", "MORPH", "DECAY"};
+constexpr PartControl kSoundControls[] = {HarmoKnob, TimbreKnob, MorphKnob}; // from kHarmo
+constexpr Color kSoundColors[] = {Color::Yellow, Color::Purple, Color::Blue, Color::Red}; // what a new NOTE listens to
+constexpr bool is_macro(int row) { return row >= kHarmo && row <= kMorph; }
 constexpr const char* kFxLabels[] = {"MODE", "TIME", "FEEDBACK", "TONE", "LEVEL", "DECAY", "TONE", "LEVEL", "OUTPUT"};
-
-const char* control_destination(int target) { return control_group_name(control_group(target)); }
-
-const char* short_control_name(int target) {
-    if (target < kFxTargetCount) return kFxLabels[kFirstFxTarget + target];
-    switch ((target - kFxTargetCount) % kPartControlCount) {
-    case DelaySend: return "DELAY";
-    case ReverbSend: return "REVERB";
-    default: return control_name(target);
-    }
-}
 
 const char* kControlLines[] = {
     "D-PAD     MOVE CURSOR",    "Y HOLD    VALUES / MAP FINE",   "Y+D-PAD   JUMP IN CLOSE-UP",
@@ -614,10 +687,18 @@ public:
         std::string msg = all[index].name + "  START PLAY  MENU HELP";
         World saved;
         std::string err;
-        if (restore && load_world(world_path(), saved, err)) {
+        int version = kWorldFormatVersion;
+        if (restore && load_world(world_path(), saved, err, &version)) {
             sim_ = Sim(expand_map(std::move(saved)));
             cursor_on_first_operator();
             msg = "LAST PATCH RESTORED  START PLAY";
+            if (version < kWorldFormatVersion) { // converted: keep the original
+                const std::string kept = world_path() + ".v" + std::to_string(version);
+                std::ifstream in(world_path(), std::ios::binary);
+                std::ofstream(kept, std::ios::binary) << in.rdbuf();
+                std::fprintf(stderr, "autosave converted from format %d: original kept as %s\n", version, kept.c_str());
+                msg = "OLD PATCH CONVERTED  START PLAY";
+            }
         } else if (restore && !err.empty()) {
             // Keep the unreadable file aside instead of overwriting it.
             std::fprintf(stderr, "autosave unreadable (%s): kept as %s.bad\n", err.c_str(), world_path().c_str());
@@ -717,6 +798,7 @@ private:
             }
         cx_ = w.width / 2;
         cy_ = w.height / 2;
+        camera_ = {cx_ - kViewWidth / 2 + 1, cy_ - kViewHeight / 2 + 1}; // an empty map: centre the view
     }
 
     // Autosave (PRD §6): every 500 ms compare the authored world with the last
@@ -767,11 +849,17 @@ private:
         std::lock_guard<std::mutex> lock(mutex_);
         const World& w = sim_.world();
         v_.world = w;
+        v_.counters.resize(w.cells.size());
+        for (size_t i = 0; i < w.cells.size(); ++i) {
+            const Runtime& r = sim_.runtime(static_cast<int>(i) % w.width, static_cast<int>(i) / w.width);
+            static_cast<Settings&>(v_.world.cells[i]) = r;
+            v_.counters[i] = r.counter;
+        }
         if (!overview_) {
             for (int y = camera_.y; y < camera_.y + kViewHeight; ++y) {
                 for (int x = camera_.x; x < camera_.x + kViewWidth; ++x) {
                     const Runtime& r = sim_.runtime(x, y);
-                    v_.rt[detail_index(x, y)] = {r.param, r.counter, r.hits, r.has_input, r.last_input, r.held_count};
+                    v_.rt[detail_index(x, y)] = {w.at(x, y).param, r.counter, r.hits, r.has_input, r.last_input, r.held_count};
                 }
             }
         }
@@ -794,6 +882,7 @@ private:
             ctrl_until_.assign(n, 0);
             stamp_.assign(n, UINT64_MAX);
             trail_dir_.assign(n, E);
+            trail_signal_.assign(n, Signal());
         }
         if (reset_display_ || v_.tick < prev) {
             std::fill(stamp_.begin(), stamp_.end(), UINT64_MAX);
@@ -809,18 +898,19 @@ private:
             const size_t i = static_cast<size_t>(p.y * w.width + p.x);
             stamp_[i] = v_.tick;
             trail_dir_[i] = p.heading;
+            trail_signal_[i] = p.signal;
         }
         // Accent flashes for notes and control arrivals since the last frame.
         const int64_t hold = std::max<int64_t>(150 * kMs, v_.tick_ns * 9 / 10);
         for (int y = 0; y < w.height; ++y) {
             for (int x = 0; x < w.width; ++x) {
                 const Op op = w.at(x, y).op;
-                if (!plays_notes(op) && op != Op::Control && !info(op).modulatable) continue;
+                if (op == Op::Empty) continue;
                 const size_t i = static_cast<size_t>(y * w.width + x);
                 const Runtime& r = sim_.runtime(x, y);
                 if (plays_notes(op) && r.active_tick >= prev && r.active_tick < v_.tick) {
                     note_until_[i] = now + std::max<int64_t>(250 * kMs, hold);
-                    part_until_[w.at(x, y).part] = note_until_[i];
+                    part_until_[r.part] = note_until_[i];
                 }
                 if (r.control_tick >= prev && r.control_tick < v_.tick) ctrl_until_[i] = now + hold;
             }
@@ -1046,8 +1136,8 @@ private:
             // Holding the D-pad repeats once per tick (update_held).
             if (dir >= 0) inject(dir);
             else if (b == L1 || b == R1) {
-                aim_value_ = std::clamp(aim_value_ + (b == L1 ? -steps : steps), kEmitMin, kEmitMax);
-                toast("AIM " + std::to_string(aim_value_) + "  L1 R1 VALUE  B DONE");
+                aim_value_ = std::clamp(aim_value_ + (b == L1 ? -steps : steps), 0, kTop);
+                toast("AIM " + digit_text(aim_value_) + "  L1 R1 VALUE  B DONE");
             }
             else if (!repeat && (b == B || b == R2)) mode_ = Mode::Grid;
             return;
@@ -1152,19 +1242,12 @@ private:
 
     // Keeps the authored value when the new type has a parameter and it's in range.
     void change_type(Op op) {
-        const Cell old = cell();
+        const Cell old = [this] {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return sim_.world().at(cx_, cy_); // as written, not as pulses left it
+        }();
         if (op == old.op) return;
         remember(cx_, cy_);
-        if (plays_notes(old.op) && plays_notes(op)) {
-            Edit e{Edit::Restore};
-            e.x = static_cast<int16_t>(cx_);
-            e.y = static_cast<int16_t>(cy_);
-            e.cell = old;
-            e.cell.op = op;
-            if (old.part >= part_count(op)) e.cell.part = Tone;
-            submit(e);
-            return;
-        }
         Edit e{Edit::Erase};
         e.x = static_cast<int16_t>(cx_);
         e.y = static_cast<int16_t>(cy_);
@@ -1173,8 +1256,8 @@ private:
         e.op = op;
         submit(e);
         const OpInfo& in = info(op);
-        if (info(old.op).has_param && in.has_param && old.param >= in.min && old.param <= in.max && old.param != in.def) {
-            Edit p{Edit::Param};
+        if (info(old.op).has_param && in.has_param && old.op != Op::Control && op != Op::Control && old.op != Op::Paint && op != Op::Paint && old.op != Op::Sort && op != Op::Sort && old.param >= in.min && old.param <= in.max && old.param != in.def) {
+            Edit p{Edit::Change};
             p.x = e.x;
             p.y = e.y;
             p.value = old.param - in.def;
@@ -1183,39 +1266,30 @@ private:
     }
 
     // ---- Edit dialog (A on an occupied cell) ----
-    std::vector<EditRow> edit_rows() const {
-        std::vector<EditRow> rows{kMove};
-        if (plays_notes(cell().op)) {
-            rows.push_back(midi_ ? kValue : kPart);
-            if (cell().op == Op::Chord) rows.push_back(kVoicing);
-            rows.push_back(kLength);
-            rows.push_back(kOctave);
-        } else if (cell().op == Op::Control) {
-            rows.push_back(kControlPart);
-            rows.push_back(kControlParameter);
-        } else if (info(cell().op).has_param) rows.push_back(kValue);
-        if (cell().op == Op::Source) rows.push_back(kEmit);
-        if (cell().op == Op::Drunk) rows.push_back(kSpan);
-        if (info(cell().op).modulatable && nudgeable(cell().op)) rows.push_back(kNudge);
-        if (plays_notes(cell().op) || cell().op == Op::Gate || cell().op == Op::Switch || cell().op == Op::Meet)
-            rows.push_back(kOption);
-        rows.push_back(kType);
-        rows.push_back(kErase);
+    // Every setting of the block, then the actions. MIDI picks a channel where
+    // the built-in sound picks a track.
+    std::vector<Setting> edit_settings() const { return edit_settings_of(cell()); }
+    std::vector<Setting> edit_settings_of(const Cell& cl) const {
+        std::vector<Setting> rows = settings(cl);
+        if (plays_notes(cl.op)) {
+            const Field hidden = midi_ ? Field::Track : Field::Value;
+            rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const Setting& s) { return s.field == hidden; }), rows.end());
+        }
         return rows;
     }
 
     void open_edit() {
         dialog_ = Dialog::Edit;
-        edit_row_ = cell().op == Op::Control || (plays_notes(cell().op) && !midi_) ? 1 : 0;
+        edit_row_ = 0;
         group_ = false;
     }
 
     void edit_press(int b, int steps, bool repeat) {
-        const auto rows = edit_rows();
-        const int n = static_cast<int>(rows.size());
+        const auto rows = edit_settings();
+        const int count = static_cast<int>(rows.size()), n = count + kEditActions;
         edit_row_ = std::min(edit_row_, n - 1);
-        const EditRow row = rows[static_cast<size_t>(edit_row_)];
-        const int delta = b == Left || b == L1 ? -steps : b == Right || b == R1 ? steps : 0;
+        const Setting* s = edit_row_ < count ? &rows[static_cast<size_t>(edit_row_)] : nullptr;
+        const int action = edit_row_ - count;
         switch (b) {
         case Up: edit_row_ = (edit_row_ + n - 1) % n; group_ = false; return;
         case Down: edit_row_ = (edit_row_ + 1) % n; group_ = false; return;
@@ -1225,30 +1299,37 @@ private:
         case Left:
         case Right:
         case L1:
-        case R1:
+        case R1: {
+            if (!s) return;
             if (b == Left || b == Right) group_ = false; // each D-pad step is its own undo
-            if (row == kValue || row == kPart || row == kControlParameter) param_step(delta, false);
-            else if (row == kControlPart && !repeat) edit_here(Edit::ControlDestination, delta > 0 ? 1 : -1);
-            else if (row == kLength) edit_here(Edit::NoteLength, delta > 0 ? 1 : -1);
-            else if (row == kOctave) edit_here(Edit::Octave, delta > 0 ? 1 : -1);
-            else if (row == kVoicing && !repeat) edit_here(Edit::Voicing, delta > 0 ? 1 : -1);
-            else if (row == kOption && !repeat) edit_here(Edit::Option);
-            else if (row == kEmit) emit_step(delta);
-            else if (row == kSpan) edit_here(Edit::Span, delta);
-            else if (row == kNudge && !repeat) edit_here(Edit::Nudge);
+            const int delta = b == Left || b == L1 ? -steps : steps;
+            if (is_knob(s->field)) {
+                if (!repeat) edit_here(Edit::Listen, delta > 0 ? 1 : -1, Op::Empty, s->field);
+            } else if (!s->wraps) {
+                setting_step(s->field, delta);
+            } else if (!repeat) {
+                edit_here(Edit::Change, delta > 0 ? 1 : -1, Op::Empty, s->field);
+            }
+            return;
+        }
+        case X:
+            if (repeat || !s) return;
+            if (s->listens) edit_here(Edit::Listen, 1, Op::Empty, s->field);
+            else toast(std::string(s->name) + " TAKES NO COLOR");
             return;
         case A:
             if (repeat) return;
-            if (row == kMove) {
+            if (s) {
+                if (is_knob(s->field)) edit_here(Edit::Listen, 1, Op::Empty, s->field);
+                else if (s->wraps) edit_here(Edit::Change, 1, Op::Empty, s->field);
+            } else if (action == kMove) {
                 dialog_ = Dialog::None;
                 gx_ = cx_;
                 gy_ = cy_;
                 mode_ = Mode::Move;
-            } else if (row == kOption) edit_here(Edit::Option);
-            else if (row == kNudge) edit_here(Edit::Nudge);
-            else if (row == kVoicing) edit_here(Edit::Voicing, 1);
-            else if (row == kType) open_op_popup(PickFor::ChangeType);
-            else if (row == kErase) {
+            } else if (action == kType) {
+                open_op_popup(PickFor::ChangeType);
+            } else {
                 const std::string name = info(cell().op).name;
                 dialog_ = Dialog::None;
                 edit_here(Edit::Erase);
@@ -1288,6 +1369,14 @@ private:
         case kGate: gate += delta * 10; break;
         case kRoot_: root = floor_mod(root + delta, 12); break;
         case kScale: scale = floor_mod(scale + delta, kScaleCount); break;
+        case kNewPatch:
+            if (a) {
+                read_slots();
+                match_patches(w);
+                if (!patch_kept_ && !confirm(kNewPatch)) return;
+                open_patch(World(kMapWidth, kMapHeight), "NEW PATCH  A ADDS A BLOCK");
+            }
+            return;
         case kPatches:
             if (a) {
                 read_slots();
@@ -1342,6 +1431,7 @@ private:
         }
         demos_.clear();
         for (const Machine& m : machines_) {
+            if (m.name == "stress") continue; // a benchmark, last in the list
             Slot s;
             s.state = Slot::Ready;
             s.world = expand_map(m.world);
@@ -1362,6 +1452,25 @@ private:
         for (const Slot& d : demos_) patch_kept_ = patch_kept_ || d.json == json;
     }
 
+    // Replaces the current patch and returns to the grid, stopped. The caller
+    // holds the lock. Without `at`, the cursor goes to the first operator, or
+    // the middle of an empty map.
+    void open_patch(const World& w, const std::string& msg, const Machine* at = nullptr) {
+        player_.panic();
+        sim_ = Sim(w);
+        camera_ = {};
+        cursor_on_first_operator();
+        if (at) cx_ = at->cx, cy_ = at->cy;
+        follow_cursor();
+        overview_ = false;
+        reset_display_ = true;
+        undo_.clear();
+        mode_ = Mode::Grid;
+        dialog_ = Dialog::None;
+        confirm_ = -1;
+        toast_locked(msg);
+    }
+
     void patches_press(int b, bool repeat) {
         if (b == B || b == Menu) {
             if (!repeat) dialog_ = Dialog::MainMenu;
@@ -1377,7 +1486,7 @@ private:
                 pick = floor_mod(pick + (b == Left ? -1 : 1), count);
             } else {
                 const int next = pick + (b == Up ? -kPatchCols : kPatchCols);
-                if (next >= 0 && next < count) pick = next;
+                if (next >= 0 && next / kPatchCols <= (count - 1) / kPatchCols) pick = std::min(next, count - 1);
             }
             confirm_ = -1;
             patch_note_.clear();
@@ -1396,23 +1505,7 @@ private:
             }
             if (!patch_kept_ && !confirm(kConfirmLoad)) return;
             std::lock_guard<std::mutex> lock(mutex_);
-            player_.panic();
-            sim_ = Sim(slot.world);
-            if (demo_page_) {
-                cx_ = machines_[i].cx;
-                cy_ = machines_[i].cy;
-            } else {
-                cursor_on_first_operator();
-            }
-            camera_ = {};
-            follow_cursor();
-            overview_ = false;
-            reset_display_ = true;
-            undo_.clear();
-            mode_ = Mode::Grid;
-            dialog_ = Dialog::None;
-            confirm_ = -1;
-            toast_locked(name + " LOADED  START PLAY");
+            open_patch(slot.world, name + " LOADED  START PLAY", demo_page_ ? &machines_[i] : nullptr);
         } else if (b == X && !demo_page_) {
             if (slot.state != Slot::Empty && !slot_current_[i] && !confirm(kConfirmSave)) return;
             confirm_ = -1;
@@ -1501,17 +1594,24 @@ private:
             return;
         }
         if (!sign) return;
-        const int delta = sign * 5;
-        const auto adjust = [delta](uint8_t& value) { value = static_cast<uint8_t>(std::clamp(value + delta, 0, 100)); };
+        // One press is one character of the 0-Z scale.
+        const auto adjust = [sign](uint8_t& value) { value = static_cast<uint8_t>(step_percent(value, sign)); };
+        const auto turn = [&](int target) {
+            const int now = player_.control_value(target);
+            player_.edit_control(target, step_percent(now, sign) - now);
+        };
         if (mixer_page_ == kMixPage) {
-            player_.edit_control(part_control(mixer_part_, kMixControls[row]), delta);
+            turn(part_control(mixer_part_, kMixControls[row]));
             return;
         }
         if (mixer_page_ == kSoundPage) {
             PartSettings& part = sound.parts[mixer_part_];
-            if (row == kBrightness) adjust(part.brightness);
-            else if (row == kDecay) adjust(part.decay);
-            else if (!repeat) part.preset ^= 1;
+            if (is_macro(row)) {
+                turn(part_control(mixer_part_, kSoundControls[row - kHarmo]));
+                return;
+            }
+            if (row == kDecay) adjust(part.decay);
+            else if (!repeat) change_engine(part, floor_mod(part.engine + sign, kEngineCount));
             sim_.set_sound(sound);
             return;
         }
@@ -1527,7 +1627,7 @@ private:
             const int next = std::clamp(delay_division(now) + sign, 0, kDelayDivisionCount - 1);
             player_.edit_control(DelayTime, delay_division_value(next) - now);
         } else {
-            player_.edit_control(row - kFirstFxTarget, delta);
+            turn(row - kFirstFxTarget);
         }
     }
 
@@ -1635,7 +1735,7 @@ private:
         }
     }
 
-    void edit_here(Edit::Kind kind, int32_t value = 0, Op op = Op::Empty) {
+    void edit_here(Edit::Kind kind, int32_t value = 0, Op op = Op::Empty, Field field = Field::Value) {
         if (kind == Edit::Erase && !occupied(cx_, cy_)) return;
         if (kind == Edit::Place && occupied(cx_, cy_)) return;
         remember(cx_, cy_);
@@ -1644,6 +1744,7 @@ private:
         e.y = static_cast<int16_t>(cy_);
         e.value = value;
         e.op = op;
+        e.field = field;
         submit(e);
     }
 
@@ -1663,26 +1764,17 @@ private:
             toast(std::string(info(op).name) + " HAS NO VALUE");
             return;
         }
-        if (!group_) remember(cx_, cy_);                // one undo per press-and-hold
-        group_ = true;
-        const Edit::Kind kind = op == Op::Control ? Edit::ControlParameter
-                                : plays_notes(op) && !midi_ ? Edit::NotePart : Edit::Param;
-        Edit e{kind};
-        e.x = static_cast<int16_t>(cx_);
-        e.y = static_cast<int16_t>(cy_);
-        e.value = delta;
-        submit(e);
+        setting_step(plays_notes(op) && !midi_ ? Field::Track : Field::Value, delta);
         if (show) value_toast_ = now_ns() + 1200 * kMs;
     }
 
-    // SOURCE's emitted value, edited like a parameter: one undo per press-and-hold.
-    void emit_step(int delta) {
-        if (cell().op != Op::Source) return;
-        if (!group_) remember(cx_, cy_);
+    void setting_step(Field field, int delta) {
+        if (!group_) remember(cx_, cy_); // one undo per press-and-hold
         group_ = true;
-        Edit e{Edit::Emit};
+        Edit e{Edit::Change};
         e.x = static_cast<int16_t>(cx_);
         e.y = static_cast<int16_t>(cy_);
+        e.field = field;
         e.value = delta;
         submit(e);
     }
@@ -1717,7 +1809,7 @@ private:
         e.x = static_cast<int16_t>(cx_);
         e.y = static_cast<int16_t>(cy_);
         e.value = dir;
-        e.pulse = static_cast<int16_t>(aim_value_);
+        e.pulse = Signal(aim_value_);
         sim_.queue(e);
         flash_dir_ = dir;
         flash_until_ = now_ns() + 150 * kMs;
@@ -1791,7 +1883,7 @@ private:
         c.text_center(kW / 2, y + 14, "VOLUME " + std::to_string(percent) + "%", kBody);
         c.color(t.b_med);
         c.fill(x + 24, y + 56, bar, 12);
-        c.color(t.b_inv);
+        c.color(t.f_high);
         c.fill(x + 24, y + 56, bar * percent / 100, 12);
     }
 
@@ -1808,19 +1900,20 @@ private:
                 const Op op = w.at(x, y).op;
                 if (op == Op::Empty) continue;
                 const size_t i = static_cast<size_t>(y * w.width + x);
-                c.color(now < note_until_[i] || now < ctrl_until_[i] ? t.b_inv : t.f_high);
+                c.color(t.f_high);
                 const int center_x = x * kMapCell + kMapCell / 2, center_y = y * kMapCell + kMapCell / 2;
-                if (plays_notes(op) || op == Op::Control) c.frame(center_x - 4, center_y - 4, 8, 8, 2);
+                if (now < note_until_[i]) c.fill(center_x - 6, center_y - 6, 12, 12);
+                else if (plays_notes(op) || op == Op::Control) c.frame(center_x - 4, center_y - 4, 8, 8, 2);
                 else c.fill(center_x - 2, center_y - 2, 4, 4);
             }
         }
-        c.color(t.f_med);
-        for (const Pulse& p : v_.pulses) c.fill(p.x * kMapCell + 3, p.y * kMapCell + 3, 10, 10);
+        for (const Pulse& p : v_.pulses)
+            c.pulse(p.x * kMapCell + 3, p.y * kMapCell + 3, 10, p.signal, pulse_hue(t, p.signal.color), t.background);
 
         const SDL_Point target = centered_camera(map_cursor_.x, map_cursor_.y);
-        c.color(t.b_inv, 170);
+        c.color(t.f_high, 170);
         c.frame(target.x * kMapCell, target.y * kMapCell, kViewWidth * kMapCell, kViewHeight * kMapCell, 2);
-        c.color(t.b_inv);
+        c.color(t.f_high);
         c.frame(map_cursor_.x * kMapCell + 1, map_cursor_.y * kMapCell + 1, kMapCell - 2, kMapCell - 2, 2);
     }
 
@@ -1855,7 +1948,7 @@ private:
             for (int x = camera_.x; x < camera_.x + kViewWidth; ++x) draw_cell(c, x, y, now);
         draw_cursor(c, now);
         if (mode_ != Mode::Grid) {
-            c.color(t.b_inv);
+            c.color(t.f_high);
             c.frame(0, 0, kW, kH, 6);
         }
     }
@@ -1868,16 +1961,17 @@ private:
         const Palette& t = th();
         const World& w = v_.world;
         static const uint8_t bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
-        c.color(t.f_med);
         for (int y = camera_.y; y < camera_.y + kViewHeight; ++y) {
             for (int x = camera_.x; x < camera_.x + kViewWidth; ++x) {
                 const size_t i = static_cast<size_t>(y * w.width + x);
                 if (!recent(i) || w.cells[i].op != Op::Empty) continue;
                 const int sx = detail_x(x), sy = detail_y(y);
+                const Signal& s = trail_signal_[i];
                 if (v_.tick == stamp_[i]) {
-                    c.fill(sx, sy, kCell, kCell);
+                    c.pulse(sx, sy, kCell, s, pulse_hue(t, s.color), t.background);
                     continue;
                 }
+                c.color(pulse_hue(t, s.color));
                 const int dir = trail_dir_[i];
                 const bool horizontal = dir == E || dir == W;
                 for (int py = 0; py < kCell / 4; ++py) {
@@ -1890,32 +1984,41 @@ private:
                 }
             }
         }
-        c.color(t.f_inv);
         for (const Pulse& p : v_.pulses) {
             if (!in_detail(p.x, p.y) || w.at(p.x, p.y).op != Op::Empty) continue;
-            const std::string label = pulse_text(p.value);
-            const int scale = value_scale(label.size());
-            c.text_center(detail_x(p.x) + kCell / 2, detail_y(p.y) + kCell / 2 - 7 * scale / 2, label, scale);
+            const int x = detail_x(p.x) + kCell / 2, y = detail_y(p.y) + kCell / 2;
+            // Pulses crossing on one cell: the one drawn is the last stamped.
+            const Signal& s = p.signal;
+            if (!(s == trail_signal_[static_cast<size_t>(p.y * w.width + p.x)])) continue;
+            c.color(s.trig ? ink_on(pulse_hue(t, s.color)) : t.f_high);
+            c.text_center(x, y - 21, digit_text(s.value), 6);
         }
     }
 
     std::string cell_label(const Cell& cl, const CellView& r) const {
-        static const char* short_part[kPartCount] = {"TN", "PL", "DR", "PC"};
+        static const char* short_part[kPartCount] = {"T1", "T2", "T3", "T4"};
         switch (cl.op) {
         case Op::Empty:
         case Op::Turn: return "";
         case Op::Fork: return cl.param ? "L" : "R";
-        case Op::Chord:
         case Op::Note: return midi_ ? std::to_string(cl.param) : short_part[cl.part];
-        case Op::Control: return r.has_input ? std::to_string(std::clamp<int>(r.last_input, 0, 100)) : "SET";
-        case Op::Count: return std::to_string(r.counter);
+        case Op::Control: return r.has_input ? digit_text(r.last_input.value) : "SET";
+        case Op::Count: return digit_text(r.counter);
         case Op::Meet: {
             static const char* mark[kMeetModeCount] = {"+", ">", "<", "-"};
-            return mark[std::clamp<int>(r.param, 0, kMeetModeCount - 1)];
+            return mark[std::clamp<int>(cl.param, 0, kMeetModeCount - 1)];
         }
-        case Op::Switch: return r.param ? "BR" : "FWD";
-        default: return std::to_string(r.param);
+        case Op::Switch: return cl.param ? "BR" : "FWD";
+        default: return digit_text(cl.param);
         }
+    }
+
+    // What an icon's core shows: the color a block gives or sorts, hollow when
+    // its pulses leave silent.
+    static bool has_core(Op op) { return gives_color(op) || op == Op::Sort; }
+    Signal core(const Cell& cl, size_t i) const {
+        const bool trig = cl.op == Op::Source ? cl.emit.trig : cl.op != Op::Paint || cl.fill != MakeSilent;
+        return Signal(0, cl.op == Op::Sort ? static_cast<Color>(cl.param) : given_color(cl.op, cl, v_.counters[i]), trig);
     }
 
     void draw_cell(Canvas& c, int x, int y, int64_t now) {
@@ -1926,17 +2029,51 @@ private:
         if (cl.op == Op::Empty) return;
         const CellView& r = v_.rt[detail_index(x, y)];
         const int px = detail_x(x), py = detail_y(y);
-        const bool values = held_[Y];
-        // Operators never invert; a note or a consumed control turns them accent.
-        const bool note = now < note_until_[i], control = now < ctrl_until_[i];
-        const Rgb fg = note ? t.b_inv : t.f_high;
-        c.color(control ? t.b_inv : fg);
-        if (values && cl.op != Op::Turn) {
-            const std::string label = cell_label(cl, r);
+        // A note that plays, or a CONTROL that moved a knob, lights up inverted.
+        const bool control = now < ctrl_until_[i];
+        const bool lit = now < note_until_[i] || (control && cl.op == Op::Control);
+        if (lit) {
+            c.color(t.f_high);
+            c.fill(px, py, kCell, kCell);
+        }
+        c.color(lit ? t.background : t.f_high);
+        // A number that was just changed from a side shows for a moment.
+        const bool changed = control && info(cl.op).modulatable && cl.op != Op::Switch && cl.op != Op::Paint && cl.op != Op::Sort;
+        const bool values = changed || (held_[Y] && cl.op != Op::Turn && cl.op != Op::Paint && cl.op != Op::Sort);
+        if (values) {
+            const std::string label = changed ? digit_text(cl.param) : cell_label(cl, r);
             const int scale = value_scale(label.size());
             c.text_center(px + kCell / 2, py + (kCell - 7 * scale) / 2, label, scale);
         } else {
-            c.operator_icon(px, py, cl.op, cl.mount, icon_variant(cl, r.param));
+            c.operator_icon(px, py, cl.op, cl.mount, icon_variant(cl));
+        }
+        if (has_core(cl.op) && !values) c.pulse_core(px, py, cl.op, core(cl, i), pulse_hue(t, core(cl, i).color), t.background);
+        if (held_[Y]) draw_listens(c, cl, px + kCell / 2, py + kCell - 9, lit ? t.f_high : t.background);
+        // Notches: the sides where any pulse changes this block's number.
+        // Only where something is connected, and on the selected block.
+        if (!info(cl.op).modulatable) return;
+        const bool selected = x == cx_ && y == cy_ && mode_ == Mode::Grid;
+        c.color(t.f_high);
+        for (int side = 0; side < 4; ++side)
+            if (value_port(cl, side) && (selected || connected(x, y, side)))
+                for (int across : {14, 40}) route_rect(c, x, y, opposite(side), -7, selected ? 7 : 12, across, 10);
+    }
+
+    // A small mark for each color the block listens to, centred on `x`.
+    void draw_listens(Canvas& c, const Cell& cl, int x, int y, Rgb behind) {
+        std::array<bool, kColorCount> used{};
+        int count = 0;
+        for (const Setting& s : edit_settings_of(cl))
+            if (const int color = cl.color(s.field); color >= 0 && !used[static_cast<size_t>(color)]) used[static_cast<size_t>(color)] = true, ++count;
+        if (!count) return;
+        x -= count * 5;
+        c.color(behind);
+        c.fill(x - 1, y - 1, count * 10 + 2, 10);
+        for (int k = 0; k < kColorCount; ++k) {
+            if (!used[static_cast<size_t>(k)]) continue;
+            c.color(pulse_hue(th(), static_cast<Color>(k)));
+            c.fill(x + 1, y, 8, 8);
+            x += 10;
         }
     }
 
@@ -1951,14 +2088,69 @@ private:
         Landing end;
     };
 
+    // Headings an operator sends pulses in. A pulse passed by NOTE
+    // keeps the heading it arrived with, so they have none of their own.
+    static std::array<int, 2> out_dirs(const Cell& cl) {
+        return {plays_notes(cl.op) ? -1 : cl.mount, branches(cl.op) ? branch_heading(cl) : -1};
+    }
+
+    // The first operator from (x, y) in direction `dir` that stops or handles
+    // a pulse: notes that pass pulses on are walked through. False at the edge.
+    bool next_operator(int& x, int& y, int dir) const {
+        const World& w = v_.world;
+        do {
+            x += kDx[dir];
+            y += kDy[dir];
+            if (!w.in(x, y)) return false;
+        } while (w.at(x, y).op == Op::Empty || (plays_notes(w.at(x, y).op) && w.at(x, y).option == 0));
+        return true;
+    }
+
+    // Whether another block sends pulses into this side.
+    bool connected(int x, int y, int side) const {
+        if (!next_operator(x, y, side)) return false;
+        const auto dirs = out_dirs(v_.world.at(x, y));
+        return dirs[0] == opposite(side) || dirs[1] == opposite(side);
+    }
+
+    // SORT sends its own color aside and everything else on.
+    uint8_t leaving(const std::vector<uint8_t>& flow, size_t i, int dir) const {
+        const Cell& cl = v_.world.cells[i];
+        return cl.op == Op::Sort && dir == branch_heading(cl) ? static_cast<uint8_t>(cl.param) : flow[i];
+    }
+
+    // The color leaving each operator, followed from the painters through
+    // the data inputs. Where two colors meet, the first one found is used.
+    std::vector<uint8_t> flow_colors() const {
+        const World& w = v_.world;
+        constexpr uint8_t kNone = 255;
+        std::vector<uint8_t> flow(w.cells.size(), kNone);
+        std::vector<int> open;
+        for (size_t i = 0; i < w.cells.size(); ++i) {
+            if (!gives_color(w.cells[i].op)) continue;
+            flow[i] = static_cast<uint8_t>(core(w.cells[i], i).color);
+            open.push_back(static_cast<int>(i));
+        }
+        for (size_t k = 0; k < open.size(); ++k) {
+            const size_t from = static_cast<size_t>(open[k]);
+            for (int d : out_dirs(w.cells[from])) {
+                int x = open[k] % w.width, y = open[k] / w.width;
+                if (d < 0 || !next_operator(x, y, d)) continue;
+                const size_t to = static_cast<size_t>(y * w.width + x);
+                if (flow[to] != kNone || landing(w.cells[to], d) != Landing::Data) continue;
+                flow[to] = leaving(flow, from, d);
+                open.push_back(static_cast<int>(to));
+            }
+        }
+        for (uint8_t& f : flow)
+            if (f == kNone) f = static_cast<uint8_t>(Color::Green);
+        return flow;
+    }
+
     void routes_from(int x, int y, std::vector<Route>& out) const {
         const World& w = v_.world;
         const Cell& cl = w.at(x, y);
-        const int m = cl.mount;
-        // A pulse passed by NOTE or CHORD keeps the heading it arrived with.
-        int dirs[2] = {plays_notes(cl.op) ? -1 : m, -1};
-        if (cl.op == Op::Fork || cl.op == Op::Gate || cl.op == Op::Switch) dirs[1] = branch_heading(cl);
-        for (int d : dirs) {
+        for (int d : out_dirs(cl)) {
             if (d < 0) continue;
             Route r{x + kDx[d], y + kDy[d], d, 0, Landing::Edge};
             int tx = r.x, ty = r.y;
@@ -2011,12 +2203,20 @@ private:
         }
     }
 
+    static bool listens_to(const Cell& cl, uint8_t color) {
+        return std::find(cl.listen.begin(), cl.listen.end(), static_cast<int8_t>(color)) != cl.listen.end();
+    }
+
     void draw_routes(Canvas& c, const std::vector<Route>& routes) {
         const Palette& t = th();
+        if (routes.empty()) return;
+        const std::vector<uint8_t> flow = flow_colors();
         for (const Route& r : routes) {
             // Routes that feed nothing are dimmer than real connections.
-            const bool feeds = r.end == Landing::Data || r.end == Landing::Value;
-            c.color(feeds ? t.f_med : t.f_low);
+            const size_t from = static_cast<size_t>((r.y - kDy[r.dir]) * v_.world.width + r.x - kDx[r.dir]);
+            const bool feeds = r.end == Landing::Data || r.end == Landing::Value ||
+                               (r.end == Landing::Lost && listens_to(v_.world.at(r.x + kDx[r.dir] * r.cells, r.y + kDy[r.dir] * r.cells), leaving(flow, from, r.dir)));
+            c.color(feeds ? pulse_hue(t, static_cast<Color>(leaving(flow, from, r.dir))) : t.f_low);
             for (int i = 0; i < r.cells; ++i) {
                 const int x = r.x + kDx[r.dir] * i, y = r.y + kDy[r.dir] * i;
                 if (!in_detail(x, y)) continue;
@@ -2028,17 +2228,13 @@ private:
                 }
             }
             if (!feeds) continue;
-            // The plug straddles the target's edge, 4 px clear of both icons:
-            // solid for data, split for a value input.
+            // The plug straddles the target's edge, 4 px clear of both icons.
+            // A value input has its notches instead (draw_cell).
+            if (r.end != Landing::Data) continue;
             const int tx = r.x + kDx[r.dir] * r.cells, ty = r.y + kDy[r.dir] * r.cells;
             if (!in_detail(tx, ty) && !in_detail(tx - kDx[r.dir], ty - kDy[r.dir])) continue;
             c.color(t.f_high);
-            if (r.end == Landing::Data) {
-                route_rect(c, tx, ty, r.dir, -4, 8, 20, 24);
-            } else {
-                route_rect(c, tx, ty, r.dir, -4, 8, 16, 8);
-                route_rect(c, tx, ty, r.dir, -4, 8, 40, 8);
-            }
+            route_rect(c, tx, ty, r.dir, -4, 8, 20, 24);
         }
     }
 
@@ -2047,7 +2243,7 @@ private:
         const int px = detail_x(cx_), py = detail_y(cy_);
         if (mode_ == Mode::Move) {
             // Source stays outlined; a ghost of the operator follows the cursor.
-            c.color(t.b_inv);
+            c.color(t.f_high);
             if (in_detail(gx_, gy_)) c.frame(detail_x(gx_) + 4, detail_y(gy_) + 4, kCell - 8, kCell - 8, 3);
             if (!occupied(cx_, cy_)) {
                 c.color(t.f_low);
@@ -2055,17 +2251,18 @@ private:
                 c.operator_icon(px, py, picked.op, picked.mount, icon_variant(picked));
             }
         }
-        c.color(t.b_inv);
+        c.color(t.f_high);
         c.frame(px - 2, py - 2, kCell + 4, kCell + 4, 4);
         c.color(t.background);
         c.frame(px + 2, py + 2, kCell - 4, kCell - 4, 2);
+        if (mode_ == Mode::Grid && occupied(cx_, cy_)) draw_listens(c, cell(), px + kCell / 2, py + kCell + 7, t.background);
         if (mode_ == Mode::Aim) {
             const bool flash = now < flash_until_;
             for (int d = 0; d < 4; ++d) {
                 const int ax = px + 16 + kDx[d] * 52, ay = py + 16 + kDy[d] * 52;
                 c.color(t.background);
                 c.fill(ax - 2, ay - 2, 36, 36);
-                c.color(flash && d == flash_dir_ ? t.f_high : t.b_inv);
+                c.color(flash && d == flash_dir_ ? t.f_med : t.f_high);
                 c.bitmap(ax, ay, kArrow, 8, 4, N, d);
             }
         }
@@ -2092,7 +2289,7 @@ private:
         if (v_.dropped_pulses || v_.dropped_notes || v_.misses)
             line1 += "  DROP " + std::to_string(v_.dropped_pulses + v_.dropped_notes + v_.misses);
         if (!v_.fault.empty()) line1 = v_.fault;
-        c.color(!v_.fault.empty() || v_.output_failed ? t.b_inv : t.f_high);
+        c.color(!v_.fault.empty() || v_.output_failed ? t.red : t.f_high);
         c.text(16, y + 16, line1.substr(0, 41), kBody);
         c.color(t.f_high);
         c.text(16, y + 56, inspector().substr(0, 41), kBody);
@@ -2101,73 +2298,42 @@ private:
     std::string inspector() const {
         const Cell& cl = cell();
         const CellView& r = rt();
-        const OpInfo& in = info(cl.op);
-        char b[96];
-        std::string s = cl.op == Op::Empty ? std::string("EMPTY  A PLACES ") + info(kPalette[current_]).name : in.name;
-        switch (cl.op) {
-        case Op::Empty: break;
-        case Op::Turn: s += std::string(" OUT ") + kDirName[cl.mount]; break;
-        case Op::Fork: s += cl.param ? " LEFT" : " RIGHT"; break;
-        case Op::Count: s += " " + std::to_string(r.counter) + " OF " + std::to_string(r.param); break;
-        case Op::Drunk:
-            s += " STEP " + std::to_string(r.param) + " AT " + std::to_string(r.counter) + " OF " + std::to_string(cl.span);
-            break;
-        case Op::Meet:
-            s += std::string(" ") + meet_mode_name(cl.param) + (cl.option ? " NEED 2" : " NEED 1");
-            s += std::string(" OUT ") + kDirName[cl.mount];
-            break;
-        case Op::Switch:
-            s += cl.param ? " BRANCH" : " FWD";
-            if (r.param != cl.param) s += r.param ? " NOW BRANCH" : " NOW FWD";
-            break;
-        case Op::Chord:
-        case Op::Note:
-            if (midi_) s += " CH" + std::to_string(cl.param);
-            else s += std::string(" ") + part_name(cl.part);
-            if (cl.op == Op::Chord) s += std::string(" ") + voicing_name(cl.voicing);
-            std::snprintf(b, sizeof(b), " OCT%d %s", cl.octave, cl.option ? "KEEP" : "PASS");
-            s += b;
-            break;
-        case Op::Control:
-            if (control_part(cl.param) != kPartCount) s += std::string(" ") + control_destination(cl.param);
-            s += std::string(" ") + control_name(cl.param);
-            break;
-        default:
-            s += " " + std::to_string(cl.param);
-            if (r.param != cl.param) s += " NOW " + std::to_string(r.param);
+        if (cl.op == Op::Empty) return std::string("EMPTY  A PLACES ") + info(kPalette[current_]).name;
+        std::string s = info(cl.op).name;
+        if (cl.op == Op::Turn || cl.op == Op::Meet) s += std::string(" OUT ") + kDirName[cl.mount];
+        if (plays_notes(cl.op)) {
+            s += " " + note_name(pitch(cl.pitch, v_.world.root, v_.world.scale, cl.octave));
+            s += midi_ ? " CH" + std::to_string(cl.param) : std::string(" ") + part_name(cl.part) + " " + engine_name(v_.world.sound.parts[cl.part].engine);
+            for (Field f : {Field::Timbre, Field::Morph, Field::Harmo, Field::Decay, Field::Filter})
+                if (const int v = get(cl, f); v >= 0) s += std::string(" ") + find_setting(cl, f)->name[0] + digit(v);
+            return s;
         }
+        for (const Setting& setting : settings(cl)) {
+            if (is_knob(setting.field) || (setting.field == Field::Side && !cl.nudge)) continue;
+            s += std::string(" ") + setting.name + " " + setting_text(cl, setting.field, get(cl, setting.field));
+            if (setting.field == Field::Value && r.param != cl.param) s += " WAS " + setting_text(cl, setting.field, r.param);
+        }
+        if (cl.op == Op::Count || cl.op == Op::Drunk || cl.op == Op::Beat) s += " AT " + digit_text(r.counter);
         if (cl.op == Op::Every) s += " HIT " + std::to_string(r.hits);
-        if (cl.op == Op::Gate || cl.op == Op::Switch) s += cl.option ? " ELSE L" : " ELSE R";
         if (cl.op == Op::Delay) s += " HOLD " + std::to_string(r.held_count);
-        if (cl.op != Op::Empty && cl.op != Op::Source && cl.op != Op::Turn && cl.op != Op::Meet && !plays_notes(cl.op))
-            s += std::string(" FROM ") + kDirName[opposite(cl.mount)];
-        if (cl.op == Op::Source && cl.emit) s += " EMITS " + std::to_string(cl.emit);
-        if (in.modulatable) s += cl.op == Op::Gate || cl.op == Op::Switch ? " SIDE VALUE" : " SIDE VALUES";
-        if (cl.nudge) s += " NUDGE";
-        if (r.has_input) {
-            s += " IN " + std::to_string(r.last_input);
-            if (cl.op == Op::Note) s += " " + note_name(pitch(r.last_input, v_.world.root, v_.world.scale, cl.octave));
-        }
+        if (r.has_input) s += " IN " + digit_text(r.last_input.value);
         return s;
     }
 
     std::string value_text() const {
         const Cell& cl = cell();
-        const CellView& r = rt();
+        if (cl.op == Op::Turn) return std::string("Turn ") + kDirName[cl.mount];
         std::string name = info(cl.op).name;
         for (size_t i = 1; i < name.size(); ++i)
             if (name[i] >= 'A' && name[i] <= 'Z') name[i] += 'a' - 'A';
-        switch (cl.op) {
-        case Op::Turn: return name + " " + kDirName[cl.mount];
-        case Op::Chord:
-        case Op::Note: return name + " " + (midi_ ? std::to_string(cl.param) : part_name(cl.part));
-        case Op::Control:
-            return std::string(control_destination(cl.param)) + " " + short_control_name(cl.param);
-        case Op::Chance: return name + " " + std::to_string(r.param) + "%";
-        case Op::Meet: return name + " " + meet_mode_name(r.param);
-        case Op::Switch: return name + (r.param ? " BRANCH" : " FWD");
-        default: return name + " " + std::to_string(r.param);
-        }
+        const Field f = plays_notes(cl.op) && !midi_ ? Field::Track : Field::Value;
+        return name + " " + shown_text(cl, f);
+    }
+
+    // A setting's value; a track also says what it sounds like.
+    std::string shown_text(const Cell& cl, Field f) const {
+        const std::string text = setting_text(cl, f, get(cl, f));
+        return f == Field::Track ? text + " " + engine_name(v_.world.sound.parts[cl.part].engine) : text;
     }
 
     void draw_message(Canvas& c, int64_t now) {
@@ -2185,9 +2351,9 @@ private:
         } else if (mode_ == Mode::Move) {
             msg = "MOVE  A DROP  B CANCEL";
         } else if (mode_ == Mode::Aim) {
-            msg = "AIM " + std::to_string(aim_value_) + "  L1 R1 VALUE  B DONE";
+            msg = "AIM " + digit_text(aim_value_) + "  L1 R1 VALUE  B DONE";
         } else if (!v_.fault.empty() || v_.output_failed) {
-            // Faults stay up until resolved, in the accent pair (ADR §7).
+            // Faults stay up until resolved, on red.
             msg = "! " + (v_.fault.empty() ? std::string(midi_ ? "MIDI FAILED" : "AUDIO FAILED") : v_.fault);
             alert = true;
         }
@@ -2197,7 +2363,7 @@ private:
         const int x = (kW - w) / 2;
         const int strip = !overview_ && strip_ && !overlays_top() ? 96 : 0;
         const int y = kH - strip - h - 20;
-        c.color(alert ? t.b_inv : t.b_high);
+        c.color(alert ? t.red : t.b_high);
         c.fill(x, y, w, h);
         c.color(t.f_inv);
         c.text(x + 24, y + 16, msg, scale);
@@ -2219,17 +2385,17 @@ private:
     }
 
     // One 64 px row: label left, value right; selected row is inverted.
-    void row(Canvas& c, int y, bool sel, const std::string& label, const std::string& value, bool adjustable) {
+    void row(Canvas& c, int y, bool sel, const std::string& label, const std::string& value, bool adjustable, int h = kRow) {
         const Palette& t = th();
         if (sel) {
             c.color(t.b_high);
-            c.fill(box_x_ + 8, y, box_w_ - 16, kRow);
+            c.fill(box_x_ + 8, y, box_w_ - 16, h);
         }
         c.color(sel ? t.f_inv : t.f_high);
-        c.text(box_x_ + 24, y + 18, label, kBody);
+        c.text(box_x_ + 24, y + (h - 28) / 2, label, kBody);
         std::string v = value;
         if (adjustable && sel) v = "< " + v + " >";
-        c.text(box_x_ + box_w_ - 24 - Canvas::width(v, kBody), y + 18, v, kBody);
+        c.text(box_x_ + box_w_ - 24 - Canvas::width(v, kBody), y + (h - 28) / 2, v, kBody);
     }
 
     void draw_op_popup(Canvas& c) {
@@ -2261,53 +2427,45 @@ private:
 
     void draw_edit(Canvas& c) {
         const Cell& cl = cell();
-        const CellView& r = rt();
-        const auto rows = edit_rows();
-        const int n = static_cast<int>(rows.size());
-        popup_box(c, 480, 64 + n * kRow + 8);
+        const auto rows = edit_settings();
+        const int count = static_cast<int>(rows.size());
+        const int h = std::min(48, (kH - 16 - 64 - 28) / (count + kEditActions));
+        popup_box(c, 512, 64 + (count + kEditActions) * h + (count ? 20 : 0) + 8);
         const Palette& t = th();
         std::string head = info(cl.op).name;
         if (cl.op == Op::Turn || cl.op == Op::Meet) head += std::string("  OUT ") + kDirName[cl.mount];
         else if (cl.op != Op::Source && !plays_notes(cl.op)) head += std::string("  IN ") + kDirName[opposite(cl.mount)];
-        c.color(t.f_med);
+        c.color(t.f_high);
         c.text(box_x_ + 24, box_y_ + 20, head, kBody);
         int y = box_y_ + 64;
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < count; ++i, y += h) {
+            const Setting& s = rows[static_cast<size_t>(i)];
             const bool sel = i == edit_row_;
-            switch (rows[static_cast<size_t>(i)]) {
-            case kMove: row(c, y, sel, "MOVE", "", false); break;
-            case kValue: {
-                const std::string v = cl.op == Op::Fork ? (r.param ? "LEFT" : "RIGHT")
-                                    : cl.op == Op::Meet ? meet_mode_name(r.param)
-                                    : cl.op == Op::Switch ? (r.param ? "BRANCH" : "FWD")
-                                    : cl.op == Op::Chance ? std::to_string(r.param) + "%" : std::to_string(r.param);
-                const char* label = plays_notes(cl.op) ? "CHANNEL" : cl.op == Op::Fork ? "BRANCH"
-                                    : cl.op == Op::Source ? "PERIOD" : cl.op == Op::Drunk ? "STEP"
-                                    : cl.op == Op::Count ? "LIMIT" : cl.op == Op::Gate ? "AT LEAST"
-                                    : cl.op == Op::Delay ? "TICKS" : cl.op == Op::Chance ? "CHANCE"
-                                    : cl.op == Op::Meet ? "MODE" : cl.op == Op::Switch ? "POSITION" : "VALUE";
-                row(c, y, sel, label, v, true);
-                break;
+            const int color = cl.color(s.field);
+            row(c, y, sel, "", is_knob(s.field) ? listen_name(color) : shown_text(cl, s.field), true, h);
+            c.text(box_x_ + 60, y + (h - 28) / 2, s.name, kBody);
+            // The color it listens to; a dash where there is none yet.
+            if (color >= 0) {
+                c.color(pulse_hue(t, static_cast<Color>(color)));
+                c.fill(box_x_ + 20, y + h / 2 - 14, 28, 28);
+            } else if (s.listens) {
+                c.color(sel ? t.f_inv : t.f_low);
+                c.fill(box_x_ + 28, y + h / 2 - 2, 12, 4);
             }
-            case kEmit: row(c, y, sel, "EMITS", std::to_string(cl.emit), true); break;
-            case kSpan: row(c, y, sel, "SPAN", std::to_string(cl.span), true); break;
-            case kNudge: row(c, y, sel, "SIDE", cl.nudge ? "NUDGE" : "SET", true); break;
-            case kPart: row(c, y, sel, "PART", part_name(cl.part), true); break;
-            case kVoicing: row(c, y, sel, "VOICING", voicing_name(cl.voicing), true); break;
-            case kControlPart: row(c, y, sel, "DEST", control_destination(cl.param), true); break;
-            case kControlParameter: row(c, y, sel, "TARGET", short_control_name(cl.param), true); break;
-            case kLength: row(c, y, sel, "LENGTH", cl.length ? std::to_string(cl.length) + "T" : "WORLD", true); break;
-            case kOctave: row(c, y, sel, "OCTAVE", std::to_string(cl.octave), true); break;
-            case kOption:
-                if (plays_notes(cl.op)) row(c, y, sel, "PULSE", cl.option ? "KEEP" : "PASS", true);
-                else if (cl.op == Op::Meet) row(c, y, sel, "NEED", cl.option ? "2" : "1", true);
-                else row(c, y, sel, "ELSE", cl.option ? "LEFT" : "RIGHT", true);
-                break;
-            case kType: row(c, y, sel, "CHANGE TYPE", "", false); break;
-            case kErase: row(c, y, sel, "ERASE", "", false); break;
+            // A value that is a color shows it beside its name.
+            if (s.field == Field::Color || (s.field == Field::Value && (cl.op == Op::Paint || cl.op == Op::Sort))) {
+                const Color value = static_cast<Color>(get(cl, s.field));
+                const bool trig = cl.op == Op::Source ? cl.emit.trig : cl.op != Op::Paint || cl.fill != MakeSilent;
+                c.pulse(box_x_ + 72 + 6 * 5 * kBody, y + h / 2 - 14, 28, Signal(0, value, trig), pulse_hue(t, value), sel ? t.b_high : t.b_low);
             }
-            y += kRow;
         }
+        if (count) {
+            c.color(t.f_low);
+            c.fill(box_x_ + 24, y + 8, box_w_ - 48, 3);
+            y += 20;
+        }
+        constexpr const char* actions[kEditActions] = {"MOVE", "CHANGE TYPE", "ERASE"};
+        for (int i = 0; i < kEditActions; ++i, y += h) row(c, y, edit_row_ == count + i, actions[i], "", false, h);
     }
 
     // Centred dialog (main menu, controls).
@@ -2324,30 +2482,32 @@ private:
 
     void draw_menu(Canvas& c) {
         const World& w = v_.world;
-        center_box(c, 760, kMenuRows * kRow + 16);
+        constexpr int h = 60; // twelve rows fit the screen
+        center_box(c, 760, kMenuRows * h + 16);
         int y = box_y_ + 8;
         auto conf = [&](int r) { return confirm_ == r ? std::string("A AGAIN") : std::string(); };
         for (int i = 0; i < kMenuRows; ++i) {
             const bool sel = i == menu_row_;
             switch (i) {
-            case kMixMenu: row(c, y, sel, "MIX", "", false); break;
-            case kSoundMenu: row(c, y, sel, "SOUND", "", false); break;
-            case kFxMenu: row(c, y, sel, "FX", "", false); break;
-            case kTempo: row(c, y, sel, "TEMPO", std::to_string(w.bpm) + " BPM", true); break;
-            case kGate: row(c, y, sel, "GATE", std::to_string(w.gate) + "%", true); break;
-            case kRoot_: row(c, y, sel, "ROOT", kRoot[w.root], true); break;
-            case kScale: row(c, y, sel, "SCALE", scale_name(w.scale), true); break;
-            case kPatches: row(c, y, sel, "PATCHES", "", false); break;
-            case kPanic: row(c, y, sel, "PANIC", "", false); break;
-            case kSettings: row(c, y, sel, "SETTINGS", "", false); break;
-            case kExit: row(c, y, sel, "EXIT", conf(kExit), false); break;
+            case kMixMenu: row(c, y, sel, "MIX", "", false, h); break;
+            case kSoundMenu: row(c, y, sel, "SOUND", "", false, h); break;
+            case kFxMenu: row(c, y, sel, "FX", "", false, h); break;
+            case kTempo: row(c, y, sel, "TEMPO", std::to_string(w.bpm) + " BPM", true, h); break;
+            case kGate: row(c, y, sel, "GATE", std::to_string(w.gate) + "%", true, h); break;
+            case kRoot_: row(c, y, sel, "ROOT", kRoot[w.root], true, h); break;
+            case kScale: row(c, y, sel, "SCALE", scale_name(w.scale), true, h); break;
+            case kNewPatch: row(c, y, sel, "NEW PATCH", confirm_ == kNewPatch ? "NOT SAVED: A AGAIN" : "", false, h); break;
+            case kPatches: row(c, y, sel, "PATCHES", "", false, h); break;
+            case kPanic: row(c, y, sel, "PANIC", "", false, h); break;
+            case kSettings: row(c, y, sel, "SETTINGS", "", false, h); break;
+            case kExit: row(c, y, sel, "EXIT", conf(kExit), false, h); break;
             }
-            y += kRow;
+            y += h;
         }
     }
 
-    // The patch's blocks, zoomed to fill w x h: sources in the signal colour,
-    // sounds in the accent.
+    // The patch's blocks, zoomed to fill w x h: sources and
+    // paints in their pulse's color.
     void thumbnail(Canvas& c, const World& world, int x, int y, int w, int h) {
         const Palette& t = th();
         int x0 = world.width, y0 = world.height, x1 = -1, y1 = -1;
@@ -2367,7 +2527,7 @@ private:
             for (int cx = x0; cx <= x1; ++cx) {
                 const Op op = world.at(cx, cy).op;
                 if (op == Op::Empty) continue;
-                c.color(op == Op::Source ? t.f_med : plays_notes(op) ? t.b_inv : t.f_high);
+                c.color(gives_color(op) ? pulse_hue(t, given_color(op, world.at(cx, cy))) : t.f_high);
                 c.fill(x + (cx - x0) * scale, y + (cy - y0) * scale, dot, dot);
             }
     }
@@ -2392,10 +2552,12 @@ private:
         constexpr int tile_w = 236, tile_h = 208, map_h = 152;
         const int count = demo_page_ ? static_cast<int>(demos_.size()) : kSlotCount;
         const int pick = demo_page_ ? demo_pick_ : slot_pick_;
-        for (int i = 0; i < count; ++i) {
+        // Two rows show; the page scrolls to keep the picked one in view.
+        const int top = std::max(0, pick / kPatchCols - 1);
+        for (int i = top * kPatchCols; i < std::min(count, (top + 2) * kPatchCols); ++i) {
             const size_t k = static_cast<size_t>(i);
             const Slot& slot = demo_page_ ? demos_[k] : slots_[k];
-            const int x = box_x_ + 16 + i % kPatchCols * tile_w, y = box_y_ + 70 + i / kPatchCols * tile_h;
+            const int x = box_x_ + 16 + i % kPatchCols * tile_w, y = box_y_ + 70 + (i / kPatchCols - top) * tile_h;
             c.color(t.background);
             c.fill(x + 8, y + 8, tile_w - 16, map_h);
             if (slot.state == Slot::Ready) thumbnail(c, slot.world, x + 20, y + 20, tile_w - 40, map_h - 24);
@@ -2408,7 +2570,7 @@ private:
                 label += slot.state == Slot::Ready ? " " + std::to_string(slot.world.bpm) + "BPM"
                          : slot.state == Slot::Empty ? " EMPTY" : " DAMAGED";
             const bool here = !demo_page_ && slot_current_[k];
-            c.color(here ? t.b_inv : slot.state == Slot::Empty ? t.f_low : t.f_high);
+            c.color(here ? t.f_med : slot.state == Slot::Empty ? t.f_low : t.f_high);
             c.text_center(x + tile_w / 2, y + map_h + 16, label, kBody);
         }
         const size_t k = static_cast<size_t>(pick);
@@ -2423,23 +2585,29 @@ private:
             what += "  " + std::to_string(slot.world.bpm) + " BPM  " + kRoot[slot.world.root] + " " + scale_name(slot.world.scale);
             if (!demo_page_ && slot_current_[k]) what += "  CURRENT";
         }
-        c.color(confirm_ >= kConfirmLoad ? t.b_inv : t.f_high);
+        c.color(confirm_ >= kConfirmLoad ? t.red : t.f_high);
         c.text(box_x_ + 24, box_y_ + 506, what, kBody);
         c.color(t.f_med);
         c.text(box_x_ + 24, box_y_ + 552, demo_page_ ? "A LOAD" : "A LOAD   X SAVE HERE   Y ERASE", kBody);
+        if (demo_page_) { // more than fit on the page
+            const std::string at = std::to_string(pick + 1) + "/" + std::to_string(count);
+            c.text(box_x_ + box_w_ - 24 - Canvas::width(at, kBody), box_y_ + 552, at, kBody);
+        }
     }
 
     void draw_settings(Canvas& c) {
         center_box(c, 760, kSettingsRows * kRow + 16);
         const int y = box_y_ + 8;
         row(c, y, settings_row_ == kTheme, "THEME", th().name, true);
-        c.color(th().b_inv); // accent swatch
-        c.fill(box_x_ + 220, y + 16, 32, 32);
+        for (int k = 0; k < kColorCount; ++k) {
+            c.color(pulse_hue(th(), static_cast<Color>(k)));
+            c.fill(box_x_ + 220 + k * 28, y + 20, 24, 24);
+        }
         row(c, y + kRow, settings_row_ == kInfo, "INFO STRIP", strip_ ? "ON" : "OFF", true);
         row(c, y + 2 * kRow, settings_row_ == kControls, "CONTROLS", "", false);
     }
 
-    static std::string percent(int value) { return std::to_string(value) + "%"; }
+    static std::string knob_text(int value) { return digit_text(percent_digit(value)); }
 
     static std::string control_text(int target, int value) {
         if (target == DelayTime) return delay_division_name(delay_division(value));
@@ -2453,11 +2621,11 @@ private:
             const int control = (target - kFxTargetCount) % kPartControlCount;
             if (control == Pan) {
                 if (value == 50) return "CENTER";
-                return (value < 50 ? "L " : "R ") + std::to_string(std::abs(value - 50) * 2);
+                return (value < 50 ? "LEFT " : "RIGHT ") + knob_text(value);
             }
             if (control == Cutoff && value == 100) return "OPEN";
         }
-        return percent(value);
+        return knob_text(value);
     }
 
     int mix_value(int target) const {
@@ -2465,15 +2633,15 @@ private:
         return live >= 0 ? live : v_.world.sound.control(target);
     }
 
-    // A 0-100 bar. A value held live by a CONTROL pulse is drawn in the
-    // accent colour with a tick at the saved value. PAN fills from the centre.
+    // A 0-100 bar. A value held live by a CONTROL pulse is drawn in
+    // green with a tick at the saved value. PAN fills from the centre.
     void bar(Canvas& c, int x, int y, int w, int live, int saved, bool automated, bool sel, bool centered) {
         const Palette& t = th();
         constexpr int h = 16;
         c.color(sel ? t.f_low : t.b_med);
         c.fill(x, y, w, h);
         const int at = x + (w - 4) * std::clamp(live, 0, 100) / 100;
-        c.color(automated ? t.b_inv : sel ? t.f_inv : t.f_high);
+        c.color(automated ? t.f_med : sel ? t.f_inv : t.f_high);
         if (centered) {
             const int mid = x + (w - 4) / 2;
             c.fill(std::min(mid, at), y, std::abs(at - mid) + 4, h);
@@ -2490,8 +2658,6 @@ private:
         }
     }
 
-    static const char* column_name(int part) { return part == Percussion ? "PERC" : part_name(static_cast<Part>(part)); }
-
     // MIX and SOUND: a column per part, a row per setting.
     void draw_parts(Canvas& c, int y) {
         const Palette& t = th();
@@ -2503,7 +2669,7 @@ private:
         const int column = (box_w_ - left - 16) / kPartCount;
         const int64_t now = now_ns();
         const int header = 80;
-        const auto row_height = [&](int r) { return !mix && r == kPreset ? 88 : kRow; };
+        const auto row_height = [&](int r) { return !mix && r == kEngine ? 88 : kRow; };
         int total = header;
         for (int r = 0; r < rows; ++r) total += row_height(r);
         for (int p = 0; p < kPartCount; ++p) {
@@ -2518,14 +2684,14 @@ private:
             // The name flashes when the part plays.
             const bool flash = now < part_until_[p];
             if (flash) {
-                c.color(t.b_inv);
+                c.color(t.f_med);
                 c.fill(x + 2, y, column - 4, 40);
             }
             const bool audible = sound.audible(p);
-            c.color(flash || current ? t.f_inv : audible ? t.f_high : t.f_low);
-            c.text_center(x + column / 2, y + 8, column_name(p), kBody);
+            c.color(flash ? ink_on(t.f_med) : current ? t.f_inv : audible ? t.f_high : t.f_low);
+            c.text_center(x + column / 2, y + 8, part_name(static_cast<Part>(p)), kBody);
             const char* status = sound.solo == p ? "SOLO" : sound.parts[p].mute ? "MUTE" : "";
-            c.color(t.b_inv);
+            c.color(t.red);
             c.text_center(x + column / 2, y + 46, status, kBody);
         }
         y += header;
@@ -2533,6 +2699,10 @@ private:
             const int h = row_height(r);
             c.color(t.f_high);
             c.text(box_x_ + 20, y + h / 2 - 14, mix ? kMixLabels[r] : kSoundLabels[r], kBody);
+            if (!mix && r >= kHarmo) {
+                c.color(pulse_hue(t, kSoundColors[r - kHarmo]));
+                c.fill(box_x_ + 8, y + h / 2 - 14, 6, 28);
+            }
             for (int p = 0; p < kPartCount; ++p) {
                 const bool sel = r == selected && p == mixer_part_;
                 const int x = box_x_ + left + p * column;
@@ -2545,20 +2715,14 @@ private:
                     const int target = part_control(static_cast<Part>(p), kMixControls[r]);
                     bar(c, x + 20, y + 24, column - 40, mix_value(target), sound.control(target),
                         v_.overrides[target] >= 0, false, kMixControls[r] == Pan);
-                } else if (r == kPreset) {
-                    // Preset names wrap at the space to fit the column.
-                    const std::string name = preset_name(static_cast<Part>(p), part.preset);
-                    const size_t space = name.find(' ');
+                } else if (r == kEngine) {
                     c.color(t.f_high);
-                    if (space == std::string::npos) {
-                        c.text_center(x + column / 2, y + h / 2 - 14, name, kBody);
-                    } else {
-                        c.text_center(x + column / 2, y + 12, name.substr(0, space), kBody);
-                        c.text_center(x + column / 2, y + 48, name.substr(space + 1), kBody);
-                    }
+                    c.text_center(x + column / 2, y + h / 2 - 14, engine_name(part.engine), kBody);
                 } else {
-                    const int value = r == kBrightness ? part.brightness : part.decay;
-                    bar(c, x + 20, y + 24, column - 40, value, value, false, false, false);
+                    const int target = is_macro(r) ? part_control(static_cast<Part>(p), kSoundControls[r - kHarmo]) : -1;
+                    const int value = target < 0 ? part.decay : mix_value(target);
+                    bar(c, x + 20, y + 24, column - 40, value, target < 0 ? value : sound.control(target),
+                        target >= 0 && v_.overrides[target] >= 0, false, false);
                 }
             }
             y += h;
@@ -2570,22 +2734,27 @@ private:
             const int target = part_control(p, kMixControls[selected]);
             what += std::string(control_name(target)) + "  " + control_text(target, mix_value(target));
             if (v_.overrides[target] >= 0) what += "  LIVE";
-        } else if (selected == kPreset) {
-            what += std::string("PRESET  ") + preset_name(p, sound.parts[p].preset);
+        } else if (selected == kEngine) {
+            what += std::string("ENGINE  ") + engine_name(sound.parts[p].engine);
+        } else if (is_macro(selected)) {
+            const int target = part_control(p, kSoundControls[selected - kHarmo]);
+            what += std::string(control_name(target)) + "  " + knob_text(mix_value(target));
+            if (selected == kHarmo && sound.parts[p].engine == Chord)
+                what += std::string(" ") + chord_shape_name(chord_shape(static_cast<float>(mix_value(target)) * 0.01f));
+            if (v_.overrides[target] >= 0) what += "  LIVE";
         } else {
-            what += std::string(kSoundNames[selected]) + "  " +
-                    percent(selected == kBrightness ? sound.parts[p].brightness : sound.parts[p].decay);
+            what += "DECAY  " + knob_text(sound.parts[p].decay);
         }
         c.color(t.f_high);
         c.text(box_x_ + 24, y + 16, what, kBody);
         c.color(t.f_med);
-        c.text(box_x_ + 24, y + 60, "L2 R2 PART  < > VALUE  A MUTE  X SOLO", kBody);
+        c.text(box_x_ + 24, y + 60, "L2 R2 TRACK  < > VALUE  A MUTE  X SOLO", kBody);
     }
 
     std::string fx_value(int row) const {
         const SoundSettings& sound = v_.world.sound;
         if (row == kDelayMode) return delay_mode_name(sound.delay_mode);
-        if (row == kOutput) return percent(sound.master);
+        if (row == kOutput) return knob_text(sound.master);
         const int target = row - kFirstFxTarget;
         return control_text(target, mix_value(target));
     }
@@ -2619,7 +2788,7 @@ private:
                 bar(c, box_x_ + bar_x, y + 20, bar_w, mix_value(target), sound.control(target), v_.overrides[target] >= 0,
                     sel, false);
             } else if (r != kDelayMode && v_.overrides[target] >= 0) {
-                c.color(sel ? t.f_inv : t.b_inv);
+                c.color(sel ? t.f_inv : t.f_med);
                 c.text(box_x_ + bar_x, y + 14, "LIVE", kBody);
             }
             y += h;
@@ -2631,7 +2800,7 @@ private:
     void draw_mixer(Canvas& c) {
         const Palette& t = th();
         const bool fx = mixer_page_ == kFxPage;
-        center_box(c, fx ? 760 : 976, fx ? 728 : mixer_page_ == kMixPage ? 576 : 472);
+        center_box(c, fx ? 760 : 976, fx ? 728 : mixer_page_ == kMixPage ? 576 : 600);
         c.color(t.f_med);
         c.text(box_x_ + 24, box_y_ + 20, "L1", kBody);
         c.text(box_x_ + box_w_ - 68, box_y_ + 20, "R1", kBody);
@@ -2687,6 +2856,7 @@ private:
     int64_t pending_since_ = 0, next_save_check_ = 0;
     std::vector<uint64_t> stamp_;
     std::vector<uint8_t> trail_dir_;
+    std::vector<Signal> trail_signal_;
 
     Mode mode_ = Mode::Grid;
     SDL_Point camera_{}, map_cursor_{};
@@ -2708,7 +2878,7 @@ private:
     bool demo_page_ = false, patch_kept_ = false;
     int slot_pick_ = 0, demo_pick_ = 0;
     std::string patch_note_;
-    Part mixer_part_ = Tone;
+    Part mixer_part_ = Track1;
     int box_x_ = 0, box_y_ = 0, box_w_ = 0, flash_dir_ = 0;
     bool quit_ = false, strip_ = false, group_ = false;
     bool held_[kBtnCount] = {};

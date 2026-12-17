@@ -46,7 +46,7 @@ public:
     // Poll the transport, send connect cleanup, then due Note Offs.
     void service(int64_t now);
     // Sends Note On now (Note Off first if already active); Note Off at off_at.
-    bool note_on(uint8_t channel, uint8_t pitch, int64_t off_at);
+    bool note_on(uint8_t channel, uint8_t pitch, int64_t off_at, uint8_t velocity = 100);
     void silence(); // all tracked Note Offs
     void panic();   // tracked Note Offs, then CC123 + CC120 on all 16 channels
 

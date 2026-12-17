@@ -17,14 +17,44 @@ inline int opposite(int d) { return (d + 2) & 3; }
 inline int right_of(int d) { return (d + 1) & 3; }
 inline int left_of(int d) { return (d + 3) & 3; }
 
-enum class Op : uint8_t { Empty, Source, Turn, Fork, Add, Mult, Mod, Count, Every, Random, Note, Gate, Chance, Delay, Control, Chord,
-                          Meet, Switch, Drunk };
-constexpr int kOpCount = 19;
+enum class Op : uint8_t { Empty, Source, Turn, Fork, Add, Mult, Mod, Count, Every, Random, Note, Gate, Chance, Delay, Control,
+                          Meet, Switch, Drunk, Paint, Cycle, Splash, Sort, Beat };
+constexpr int kOpCount = 23;
+
+// One scale for everything (ADR 0007): a value is 0-35, written 0-9 then A-Z,
+// and arithmetic wraps. kUnset means "not set": the receiver uses its own.
+constexpr int kDigits = 36, kTop = kDigits - 1, kUnset = -1;
+char digit(int v);                   // 0-35 -> '0'..'Z'; unset -> '.'
+int digit_value(char c);             // inverse; -2 if it isn't one
+constexpr int digit_percent(int v) { // 0 -> 0, I -> 50, Z -> 100: for 0-100 settings
+    return v <= 18 ? (v * 50 + 9) / 18 : 50 + ((v - 18) * 50 + 8) / 17;
+}
+int percent_digit(int percent); // the nearest digit
+
+// What a pulse carries (ADR 0010): one value, a color, and whether it plays
+// the notes it reaches. A color means nothing by itself: each block's settings
+// say which color they listen to.
+enum class Color : uint8_t { Green, Purple, Blue, Yellow, Red, Pink };
+constexpr int kColorCount = 6;
+const char* color_name(Color c);
+constexpr bool default_trig(Color c) { return c == Color::Green; } // a new color starts with this fill
+struct Signal {
+    int8_t value = 0;
+    Color color = Color::Green;
+    bool trig = true;
+    Signal() = default;
+    Signal(int v, Color c = Color::Green) : Signal(v, c, default_trig(c)) {}
+    Signal(int v, Color c, bool t) : value(static_cast<int8_t>(v)), color(c), trig(t) {}
+    Signal with(int v) const { return {v, color, trig}; }
+    bool operator==(const Signal& o) const { return value == o.value && color == o.color && trig == o.trig; }
+};
+// PAINT's TRIG setting: leave a pulse filled or outlined as it was, or choose.
+enum PaintTrig : uint8_t { KeepTrig, MakePlay, MakeSilent, kPaintTrigCount };
 
 // MEET combines the data pulses that arrive on one tick (ADR 0002 §1).
 enum MeetMode : uint8_t { MeetSum, MeetMax, MeetMin, MeetDiff, kMeetModeCount };
 const char* meet_mode_name(int mode);
-constexpr bool plays_notes(Op op) { return op == Op::Note || op == Op::Chord; }
+constexpr bool plays_notes(Op op) { return op == Op::Note; }
 
 struct OpInfo {
     char glyph;
@@ -40,22 +70,29 @@ constexpr int kScaleCount = 4;
 const char* scale_name(Scale s);
 
 int32_t floor_mod(int64_t x, int64_t n); // n > 0; result in [0, n)
-int16_t saturate(int64_t v);
-int32_t control_map(Op op, int32_t v);  // PRD §3 control-port mapping (SET)
+int32_t wrap_into(int32_t v, int min, int max); // a pulse's value as a setting: itself in range, else it goes round
+int32_t control_map(Op op, int32_t v);          // a side input's value as the main number (SET)
 int32_t nudge_map(Op op, int32_t live, int32_t v); // NUDGE: live + v, wrapped into range (ADR 0003)
-constexpr bool nudgeable(Op op) { return op != Op::Switch && op != Op::Empty; } // with OpInfo::modulatable
-constexpr int kEmitMin = -127, kEmitMax = 127; // SOURCE's emitted value
-constexpr int kSpanMin = 1, kSpanMax = 32, kSpanDefault = 8; // DRUNK's walk: positions 0..span-1 (ADR 0004)
+constexpr int kSpanMin = 1, kSpanMax = kTop, kSpanDefault = 8; // DRUNK's walk: positions 0..span-1 (ADR 0004)
 int drunk_start(int span);                        // where a DRUNK walk starts: the middle of its span
 int drunk_fold(int64_t position, int span);       // reflect a position back into 0..span-1
+// PITCH climbs the scale from the octave's root; notes above kTopKey fold down by octaves.
+constexpr int kTopKey = 96;
 int pitch(int32_t degree, int root, Scale scale, int octave);
-enum class ChordVoicing : uint8_t { Triad, Open };
-constexpr int kChordVoicingCount = 2;
-const char* voicing_name(ChordVoicing voicing);
-std::array<uint8_t, 3> chord_pitches(int32_t degree, int root, Scale scale, int octave, ChordVoicing voicing);
 
-enum Part : uint8_t { Tone, Pluck, Drone, Percussion, kPartCount };
-constexpr int part_count(Op op) { return op == Op::Chord ? 2 : static_cast<int>(kPartCount); } // Tone and Pluck can ring a full chord
+// The CHORD engine's notes (ADR 0011): HARMO picks a shape in scale steps, so it
+// always stays in the scale; MORPH opens it out by octaves. Macros are 0-1.
+constexpr int kChordShapeCount = 8;
+int chord_shape(float harmo);
+const char* chord_shape_name(int shape);
+struct ChordTones {
+    std::array<uint8_t, 4> keys{};
+    int count = 0;
+};
+ChordTones chord_tones(int key, int root, Scale scale, float harmo, float morph);
+
+// Four equal tracks. The code calls them parts.
+enum Part : uint8_t { Track1, Track2, Track3, Track4, kPartCount };
 // Shared effects (ADR 0005). Each is 0-100 and a CONTROL target.
 enum FxTarget : uint8_t { DelayTime, DelayFeedback, DelayTone, DelayLevel, ReverbDecay, ReverbTone, ReverbLevel,
                           kFxTargetCount };
@@ -72,7 +109,7 @@ float delay_sixteenths(int division);    // length in sixteenth notes
 const char* delay_division_name(int division);
 float reverb_decay_seconds(int value);   // 0-99 -> 0.5-20 s; 100 freezes
 constexpr int kReverbFreeze = 100;
-enum PartControl : uint8_t { Level, Pan, Cutoff, DelaySend, ReverbSend, kPartControlCount };
+enum PartControl : uint8_t { Level, Pan, Cutoff, DelaySend, ReverbSend, HarmoKnob, TimbreKnob, MorphKnob, kPartControlCount };
 constexpr int kControlCount = kFxTargetCount + static_cast<int>(kPartCount) * kPartControlCount;
 constexpr int part_control(Part part, PartControl control) {
     return kFxTargetCount + static_cast<int>(part) * kPartControlCount + control;
@@ -87,6 +124,7 @@ int control_group_first(int group);
 int control_group_size(int group);
 const char* control_group_name(int group);
 const char* control_name(int target);
+const char* short_control_name(int target); // without its group
 using ControlValues = std::array<int16_t, kControlCount>;
 inline ControlValues untouched_controls() {
     ControlValues values;
@@ -97,15 +135,23 @@ const char* part_name(Part part);
 Part legacy_part(int channel); // one-based MIDI channel
 constexpr std::array<uint8_t, 7> kNoteLengths{0, 1, 2, 4, 8, 16, 32}; // zero uses world gate
 constexpr std::array<uint8_t, kPartCount> kPartPanDefaults{45, 56, 50, 47};
+// Any track can use any engine (ADR 0011). Patches store the names.
+enum Engine : uint8_t { Fm, String, Modal, Chord, Noise, kEngineCount };
+const char* engine_name(int engine);
 
 struct PartSettings {
-    uint8_t preset = 0;
-    uint8_t brightness = 45, decay = 50, level = 65;
+    uint8_t engine = Fm;
+    // The macros, for notes whose pulses didn't set them (ADR 0009). Each engine
+    // reads them its own way; SoundSettings() picks the defaults of each part.
+    uint8_t harmo = 50, timbre = 45, morph = 50;
+    uint8_t decay = 50, level = 65;
     bool mute = false;
     uint8_t delay = 25, reverb = 35;
     uint8_t pan = 50, cutoff = 100;
     bool operator==(const PartSettings& other) const;
 };
+void default_macros(PartSettings& p); // HARMO, TIMBRE, MORPH and DECAY that suit its engine
+void change_engine(PartSettings& p, int engine); // brings its default macros, unless the player set others
 
 struct SoundSettings {
     std::array<PartSettings, kPartCount> parts{};
@@ -123,25 +169,69 @@ struct SoundSettings {
     }
 };
 
-struct Cell {
-    Op op = Op::Empty;
-    uint8_t mount = E;  // output heading; data enters from behind (TURN: any side but the front)
-    int32_t param = 0;  // NOTE/CHORD MIDI channel (1–16), CONTROL target, or operator parameter
-    uint8_t octave = 4; // NOTE/CHORD, 2-6
-    uint8_t option = 0; // NOTE/CHORD 0=PASS 1=KEEP; GATE/SWITCH branch 0=R 1=L; MEET 0=NEED 1, 1=NEED 2
-    Part part = Tone;
+// A block's settings (ADR 0010). Each can listen to a pulse color.
+enum class Field : uint8_t { Value, Pitch, Octave, Length, Timbre, Morph, Harmo, Decay, Filter, Track, Option,
+                             Emit, Color, Trig, Span, Side, Fill,
+                             Knob, // the first of CONTROL's knobs; the others follow
+                             kEnd = Knob + kPartControlCount };
+constexpr int kFieldCount = static_cast<int>(Field::kEnd);
+constexpr Field knob_field(int knob) { return static_cast<Field>(static_cast<int>(Field::Knob) + knob); }
+constexpr bool is_knob(Field f) { return f >= Field::Knob; }
+struct Setting {
+    Field field;
+    const char* name;
+    int min, max;
+    bool wraps;   // a list of choices that goes round, rather than a number
+    bool listens; // can take a color
+};
+
+// The values behind the settings: what the player wrote in a Cell, and the
+// live copy in its Runtime that pulses change.
+struct Settings {
+    int32_t param = 0;  // the main number; NOTE: MIDI channel (1–16); CONTROL: its group; PAINT: its Color
+    uint8_t octave = 4; // NOTE, 2-6
+    uint8_t option = 0; // NOTE 0=PASS 1=KEEP; GATE/SWITCH branch 0=R 1=L; MEET 0=NEED 1, 1=NEED 2
+    Part part = Track1;
     uint8_t length = 0; // ticks, zero inherits the world gate
-    ChordVoicing voicing = ChordVoicing::Triad;
-    int16_t emit = 0;   // SOURCE: the value each pulse carries
-    uint8_t nudge = 0;  // modulatable operators but SWITCH: 0=SET, 1=NUDGE (a value input adds to the live value)
-    uint8_t span = kSpanDefault; // DRUNK: the walk covers 0..span-1
+    Signal emit{};      // SOURCE: what each pulse carries; CYCLE and SPLASH: its color is their first one
+    uint8_t fill = KeepTrig; // PAINT: a PaintTrig
+    uint8_t nudge = 0;  // modulatable operators but SWITCH: 0=SET, 1=NUDGE (a pulse adds to the main number)
+    uint8_t span = kSpanDefault; // DRUNK: the walk covers 0..span-1; BEAT: filled pulses per round
+    // NOTE: the scale degree, then the sound; unset uses the track's knob.
+    int8_t pitch = 0, timbre = kUnset, morph = kUnset, harmo = kUnset, decay = kUnset, filter = kUnset;
+};
+
+using Colors = std::array<int8_t, kFieldCount>; // the Color each setting listens to, or kUnset
+constexpr Colors no_colors() {
+    Colors colors{};
+    for (size_t i = 0; i < colors.size(); ++i) colors[i] = kUnset;
+    return colors;
+}
+
+struct Cell : Settings {
+    Op op = Op::Empty;
+    uint8_t mount = E; // output heading; data enters from behind (TURN: any side but the front)
+    Colors listen = no_colors();
+    int8_t& color(Field f) { return listen[static_cast<size_t>(f)]; }
+    int8_t color(Field f) const { return listen[static_cast<size_t>(f)]; }
 };
 Cell make_cell(Op op);
+Colors default_colors(const Cell& c); // what a new block listens to
+
+const std::vector<Setting>& settings(const Cell& c); // in menu order; CONTROL's depend on its group
+const Setting* find_setting(const Cell& c, Field f); // nullptr if it has none
+int32_t get(const Settings& s, Field f);
+void put(Settings& s, Field f, int32_t v); // v must be in the setting's range
+std::string setting_text(const Cell& c, Field f, int32_t v);
+const char* listen_name(int color); // a color's name, or OFF
 
 // Ports. `from` is the side a pulse enters through (opposite its heading).
 bool data_port(const Cell& c, int from);
-bool value_port(const Cell& c, int from);
-int branch_heading(const Cell& c); // FORK, GATE and SWITCH: the heading of the side output
+bool value_port(const Cell& c, int from, const Settings& live);
+inline bool value_port(const Cell& c, int from) { return value_port(c, from, c); }
+constexpr bool branches(Op op) { return op == Op::Fork || op == Op::Gate || op == Op::Switch || op == Op::Sort; }
+int branch_heading(const Cell& c, const Settings& live);
+inline int branch_heading(const Cell& c) { return branch_heading(c, c); } // the heading of the side output
 
 constexpr int kLegacyWidth = 16, kLegacyHeight = 12;
 constexpr int kMapWidth = 64, kMapHeight = 48;
@@ -162,23 +252,24 @@ struct World {
     Cell& at(int x, int y) { return cells[static_cast<size_t>(y * width + x)]; }
     const Cell& at(int x, int y) const { return cells[static_cast<size_t>(y * width + x)]; }
     void set(int x, int y, Op op, int mount = E, int param = INT32_MIN, int octave = 4, int option = 0);
+    // A CONTROL with one color on one knob: an FxTarget or a part_control().
+    void control(int x, int y, int mount, int target, Color color = Color::Green);
 };
 
 World expand_map(World world);
 
-struct Runtime {
-    int32_t param = 0;
-    int32_t counter = 0; // COUNT; DRUNK: the walk's position
+struct Runtime : Settings { // the settings as pulses have left them
+    int32_t counter = 0; // COUNT, CYCLE, BEAT: where they are; DRUNK: the walk's position; SPLASH: its last pick
     uint64_t hits = 0;   // EVERY
     bool has_input = false;
-    int16_t last_input = 0;
-    uint64_t control_tick = UINT64_MAX; // last tick a control arrival was consumed
+    Signal last_input;
+    uint64_t control_tick = UINT64_MAX; // last tick a pulse changed a setting
     // DELAY: pulses held in arrival order, released one per tick at most.
     struct Held {
         uint64_t due;
-        int16_t value;
+        Signal signal;
     };
-    std::array<Held, 16> held{};
+    std::array<Held, kTop> held{};
     uint8_t held_first = 0, held_count = 0;
     // Display only (not part of the trace hash): last tick this operator handled
     // a data pulse or fired (SOURCE), and the last root pitch requested.
@@ -189,7 +280,7 @@ struct Runtime {
 struct Pulse {
     int16_t x, y;
     uint8_t heading;
-    int16_t value;
+    Signal signal;
 };
 
 struct Note {
@@ -197,15 +288,20 @@ struct Note {
     uint8_t pitch;
     Part part;
     uint8_t length;
-    uint8_t drum;
+    int8_t timbre = kUnset, morph = kUnset, harmo = kUnset, decay = kUnset, filter = kUnset; // 0-35
+    uint8_t root = 0; // for the CHORD engine
+    Scale scale = Scale::Minor;
 };
 
 struct Edit {
-    enum Kind : uint8_t { Place, Erase, Rotate, Param, Octave, Move, Restore, Inject, Option, NotePart, NoteLength,
-                          ControlDestination, ControlParameter, Voicing, Emit, Nudge, Span } kind;
+    enum Kind : uint8_t { Place, Erase, Rotate, Move, Restore, Inject,
+                          Change, // a setting, by `value` steps from its live value
+                          Listen  // the color a setting listens to, by `value` steps
+                        } kind;
     int16_t x = 0, y = 0, x2 = 0, y2 = 0;
-    int32_t value = 0; // Param/Octave/Emit delta; Inject heading
-    int16_t pulse = 0; // Inject: the injected pulse's value
+    int32_t value = 0; // Change/Listen steps; Inject heading
+    Field field = Field::Value; // Change, Listen
+    Signal pulse{};    // Inject: what the pulse carries
     Op op = Op::Empty; // Place
     Cell cell{};       // Restore
 };
@@ -265,6 +361,10 @@ private:
     std::vector<Pulse> arrivals_;
     std::vector<Pulse> out_;
 };
+
+// The color a painter gives now (SOURCE, PAINT, CYCLE's next, SPLASH's last).
+constexpr bool gives_color(Op op) { return op == Op::Source || op == Op::Paint || op == Op::Cycle || op == Op::Splash; }
+Color given_color(Op op, const Settings& s, int counter = 0);
 
 uint64_t trace_hash(uint64_t h, const TickResult& r);
 

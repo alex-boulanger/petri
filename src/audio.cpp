@@ -24,14 +24,6 @@ void advance(float& phase, float step) {
 
 } // namespace
 
-const char* preset_name(Part part, int preset) {
-    static const char* names[kPartCount][2] = {
-        {"SOFT KEYS", "ROUND BASS"}, {"GLASS", "STRUCK WIRE"},
-        {"LOW WIND", "SLOW CHOIR"}, {"DUST", "HOLLOW"},
-    };
-    return names[part][preset];
-}
-
 // Soft saturation: about linear below 0.5, never above 1.
 float soft(float x) {
     if (x >= 3) return 1;
@@ -131,6 +123,7 @@ void AudioEngine::prepare(int sample_rate) {
     // Output taps: left from the right half first, then right from the left.
     constexpr int taps[] = {266, 2974, 1913, 1996, 1990, 187, 1066, 353, 3627, 1228, 2673, 2111, 335, 121};
     for (size_t i = 0; i < plate_taps_.size(); ++i) plate_taps_[i] = scaled(taps[i]);
+    for (Resonator& r : resonators_) r.prepare(rate_);
     clear();
 }
 
@@ -158,7 +151,6 @@ void AudioEngine::silence(bool clear_tails) {
 void AudioEngine::clear() {
     voices_ = {};
     mix_ = {};
-    filter_state_.fill(0);
     master_ready_ = false;
     std::fill(delay_.begin(), delay_.end(), Stereo{});
     delay_pos_ = 0;
@@ -193,22 +185,16 @@ void AudioEngine::consume() {
             settings_ = batch.sound;
             constexpr float left[kPartCount] = {0.72f, 0.61f, 0.72f, 0.77f};
             constexpr float right[kPartCount] = {0.61f, 0.74f, 0.72f, 0.69f};
-            constexpr float gain[kPartCount] = {0.22f, 0.24f, 0.25f, 0.24f};
             for (size_t p = 0; p < mix_.size(); ++p) {
                 const PartSettings& s = settings_.parts[p];
-                const float fader = settings_.audible(static_cast<int>(p)) ? unit(s.level) * gain[p] : 0.0f;
+                const float fader = settings_.audible(static_cast<int>(p)) ? unit(s.level) : 0.0f;
                 Stereo pan{left[p], right[p]};
                 if (s.pan != kPartPanDefaults[p]) {
                     const float angle = unit(s.pan) * (kTau / 4.0f);
                     const float power = std::hypot(left[p], right[p]);
                     pan = {s.pan == 100 ? 0.0f : power * std::cos(angle), power * std::sin(angle)};
                 }
-                float cutoff = 1;
-                if (s.cutoff < 100) {
-                    const float hz = 150.0f * std::pow(80.0f, s.cutoff / 99.0f);
-                    cutoff = 1.0f - std::exp(-kTau * hz / rate_);
-                }
-                mix_target_[p] = {{fader * pan[0], fader * pan[1]}, unit(s.delay), unit(s.reverb), cutoff};
+                mix_target_[p] = {{fader * pan[0], fader * pan[1]}, unit(s.delay), unit(s.reverb), cut_coefficient(unit(s.cutoff))};
             }
             master_target_ = unit(settings_.master);
             if (!master_ready_) master_ = master_target_;
@@ -239,12 +225,24 @@ void AudioEngine::consume() {
     tail_.store(tail, std::memory_order_release);
 }
 
+float AudioEngine::cut_coefficient(float amount) const {
+    if (amount >= 1) return 1;
+    return 1.0f - std::exp(-kTau * 150.0f * std::pow(80.0f, amount / 0.99f) / rate_);
+}
+
 void AudioEngine::start(const Note& note, int bpm, int gate) {
     const PartSettings& s = settings_.parts[note.part];
     if (!settings_.audible(note.part)) return;
-    const uint8_t key = note.part == Percussion ? note.drum : note.pitch;
+    const uint8_t key = note.pitch;
+    const size_t first = note.part * kVoices;
+    // A free voice, else the quietest one fading out, else the oldest.
+    const auto easier_to_take = [](const Voice& a, const Voice& b) {
+        if (!a.active || !b.active) return !a.active && b.active;
+        if ((a.gate == 0) != (b.gate == 0)) return a.gate == 0;
+        return a.gate == 0 ? a.env < b.env : a.started < b.started;
+    };
     Voice* voice = nullptr;
-    for (size_t i = kVoiceOffsets[note.part]; i < kVoiceOffsets[note.part + 1]; ++i) {
+    for (size_t i = first; i < first + kVoices; ++i) {
         Voice& candidate = voices_[i];
         if (candidate.active && candidate.key == key) {
             voice = &candidate;
@@ -253,7 +251,7 @@ void AudioEngine::start(const Note& note, int bpm, int gate) {
         // A newly started voice has a quiet envelope. Keep it through the batch
         // so the next note of a chord can replace an older voice instead.
         if (candidate.just_started) continue;
-        if (!voice || !candidate.active || (voice->active && candidate.env < voice->env)) voice = &candidate;
+        if (!voice || easier_to_take(candidate, *voice)) voice = &candidate;
     }
     if (!voice) return;
 
@@ -262,62 +260,91 @@ void AudioEngine::start(const Note& note, int bpm, int gate) {
     Voice& v = *voice;
     v.active = v.attacking = v.just_started = true;
     v.key = key;
-    if (note.part == Drone && previous.active && previous.key == key && previous.gate > 0) {
-        // The same held pitch is extended without another swell.
-        v.phase = previous.phase;
-        v.phase2 = previous.phase2;
-        v.drift = previous.drift;
-        v.env = previous.env;
-        v.attacking = previous.attacking;
-        v.filter_state = previous.filter_state;
-    } else {
-        v.fade = previous.last + previous.fade;
-    }
+    v.started = ++started_;
+    v.own_cut = note.filter < 0 ? -1.0f : cut_coefficient(static_cast<float>(note.filter) / kTop);
+    v.cut = previous.active ? previous.cut : v.own_cut < 0 ? mix_target_[note.part].cutoff : v.own_cut;
+    v.cut_state = previous.cut_state;
+    v.engine = static_cast<Engine>(s.engine);
+    // The macros: the pulse's value if one set it, else the part's knob.
+    const auto macro = [](int8_t pulse, uint8_t knob) { return pulse < 0 ? unit(knob) : static_cast<float>(pulse) / kTop; };
+    const float timbre = macro(note.timbre, s.timbre), morph = macro(note.morph, s.morph), harmo = macro(note.harmo, s.harmo);
+    // One of `table`, `home` at HARMO's middle.
+    const auto snap = [harmo](const auto& table, int home) {
+        const int last = static_cast<int>(table.size()) - 1;
+        return table[static_cast<size_t>(std::clamp(home + static_cast<int>(std::lround((harmo - 0.5f) * 2 * last)), 0, last))];
+    };
     v.gate = static_cast<uint32_t>(std::max<int64_t>(1, (15ll * rate_ * (note.length ? 100 * note.length : gate)) / (100 * bpm)));
     v.increment = pitch_increment_[note.pitch];
-    v.brightness = unit(s.brightness);
-    const float duration = unit(s.decay);
-    const bool alt = s.preset != 0;
+    const float duration = macro(note.decay, s.decay);
+    // A slow CHORD or NOISE still held at the same pitch is extended, not
+    // swelled up again. Short ones are struck again like any other note.
+    const bool held = (v.engine == Noise ? duration > 0.35f : v.engine == Chord && duration > 0.5f) &&
+                      previous.engine == v.engine && previous.active && previous.key == key && previous.gate > 0;
+    v.fade = previous.last + previous.fade;
+    if (held) {
+        v.env = previous.env;
+        v.attacking = previous.attacking;
+    }
+    const auto index = static_cast<size_t>(voice - voices_.data());
+    const float hz = v.increment * rate_;
     float attack = 0.004f, decay = 0.6f, release = 0.2f;
-    switch (note.part) {
-    case Tone:
-        v.ratio = alt ? 1.0f : 2.0f;
-        v.mod = (alt ? 0.09f : 0.03f) + v.brightness * 0.28f;
+    switch (v.engine) {
+    case Fm: { // harmo: the modulator's ratio; morph: feedback, round to rasping
+        constexpr std::array<float, 8> ratios{0.25f, 0.5f, 1, 2, 3, 4, 5, 7};
+        v.ratio = snap(ratios, 3);
+        v.mod = 0.35f * timbre;
+        v.bite = 0.8f * timbre * timbre;
+        v.feedback = 0.22f * morph;
         v.mod_decay = decay_to_silence(0.38f + duration, rate_);
-        v.sustain = alt ? 0.70f : 0.52f;
+        v.sustain = 0.6f;
+        v.gain = 0.22f;
         attack = 0.014f;
         decay = 0.35f + duration * 1.8f;
         release = 0.16f + duration * 0.65f;
         break;
-    case Pluck:
-        v.ratio = alt ? 3.01f : 2.76f;
-        v.mod = 0.12f + v.brightness * 0.7f;
-        v.mod_decay = decay_to_silence(0.10f + duration * 0.45f, rate_);
-        decay = 0.40f + duration * 2.3f;
-        release = 0.25f + duration * 0.85f;
-        break;
-    case Drone:
-        v.ratio = alt ? 2.003f : 1.006f;
-        v.mod = alt ? 0.22f : 0.37f;
-        v.filter = 0.012f + v.brightness * 0.08f;
-        v.sustain = 0.78f;
-        attack = 0.55f + duration * 2.6f;
-        decay = 2.0f;
-        release = 0.65f + duration * 3.2f;
-        break;
-    case Percussion: {
-        constexpr float bases[] = {47.0f, 240.0f, 320.0f};
-        v.increment = bases[key] * (alt ? 1.3f : 1.0f) / rate_;
-        v.mod = key == 0 ? 2.8f : 0.65f;
-        v.mod_decay = decay_to_silence(0.055f, rate_);
-        v.filter = 0.065f + 0.23f * v.brightness;
+    }
+    case String:
+    case Modal: {
+        const float seconds = 0.25f * std::exp2(duration * 5); // 0.25 to 8
+        Resonator& r = resonators_[index];
+        if (v.engine == Modal) r.strike(hz, harmo, timbre, morph, seconds);
+        else r.pluck(hz, harmo, timbre, morph, seconds, noise_);
+        v.sustain = 1; // the body decays by itself
+        v.gain = 0.34f;
         attack = 0.0015f;
-        decay = (key == 0 ? 0.14f : 0.055f) + duration * (alt ? 0.32f : 0.22f);
-        release = decay;
+        release = 0.25f + seconds * 0.5f;
         break;
     }
-    case kPartCount: break;
+    case Chord: { // a stab at 0, a slow pad at Z
+        const ChordTones tones = chord_tones(note.pitch, note.root, note.scale, harmo, morph);
+        std::array<float, 4> pitches{};
+        for (size_t i = 0; i < static_cast<size_t>(tones.count); ++i) pitches[i] = pitch_increment_[tones.keys[i]] * rate_;
+        chords_[index].start(pitches.data(), tones.count, timbre, static_cast<float>(rate_), held);
+        const float slow = std::max(0.0f, duration - 0.5f);
+        v.sustain = std::min(0.8f, 1.3f * duration);
+        v.gain = 0.2f;
+        attack = 0.005f + 2 * slow * slow;
+        decay = 0.18f + 1.8f * duration;
+        release = 0.1f + 3 * duration * duration;
+        if (held) v.fade -= ChordVoice(chords_[index]).next() * v.env * v.gain; // no jump to the new shape
+        break;
     }
+    case Noise: { // a tick at 0, a long swell at Z
+        noises_[index].start(hz, harmo, timbre, morph, static_cast<float>(rate_), held);
+        const float slow = std::max(0.0f, duration - 0.35f);
+        v.sustain = std::clamp(1.8f * duration - 0.3f, 0.0f, 0.85f);
+        // The filters need a moment to ring: short ticks get a push.
+        v.gain = 0.30f * (1 + 2 * std::max(0.0f, 0.3f - duration));
+        if (held) v.fade = previous.fade; // the same sound goes on
+        attack = 0.0015f + 3 * slow * slow;
+        decay = 0.05f + 1.2f * duration;
+        release = 0.05f + 3.5f * duration * duration;
+        break;
+    }
+    case kEngineCount: break;
+    }
+    // A short note still swells to full, or a long DECAY would silence it.
+    if (v.engine == Chord || v.engine == Noise) v.gate = std::max(v.gate, static_cast<uint32_t>(attack * rate_) + 1);
     v.attack = 1.0f / (attack * rate_);
     v.decay = decay_to_silence(decay, rate_);
     v.release = decay_to_silence(release, rate_);
@@ -330,7 +357,8 @@ float AudioEngine::sine(float phase) const {
     return sine_[index] + (sine_[index + 1] - sine_[index]) * (position - static_cast<int>(position));
 }
 
-float AudioEngine::voice_sample(Voice& v, Part part) {
+float AudioEngine::voice_sample(size_t index) {
+    Voice& v = voices_[index];
     if (!v.active) return 0;
     if (v.gate == 0) {
         v.env *= v.release;
@@ -346,39 +374,25 @@ float AudioEngine::voice_sample(Voice& v, Part part) {
     if (!v.attacking && v.env < 0.00015f) v.gate = 0;
     if (v.gate == 0 && v.env < 0.00015f && std::abs(v.fade) < 0.00015f) {
         v.active = false;
-        v.last = v.fade = 0;
+        v.last = v.fade = v.cut_state = 0;
         return 0;
     }
 
-    float sample;
-    if (part == Tone || part == Pluck) {
-        const float index = v.mod + (part == Tone ? 0.02f : 0.0f);
-        sample = sine(v.phase + sine(v.phase2) * index);
+    float sample = 0;
+    switch (v.engine) {
+    case String:
+    case Modal: sample = soft(resonators_[index].next(noise_)); break;
+    case Chord: sample = chords_[index].next(); break;
+    case Noise: sample = soft(0.8f * noises_[index].next(noise_)); break;
+    default:
+        // Averaging the last two outputs keeps high feedback from whistling.
+        sample = sine(v.phase + sine(v.phase2) * (v.mod + v.bite + 0.02f) + v.feedback * v.filter_state);
+        v.filter_state = 0.5f * (v.filter_state + sample);
         advance(v.phase, v.increment);
         advance(v.phase2, v.increment * v.ratio);
         v.mod = audible(v.mod * v.mod_decay);
-    } else {
-        noise_ ^= noise_ << 13;
-        noise_ ^= noise_ >> 17;
-        noise_ ^= noise_ << 5;
-        const float noise = static_cast<float>(noise_ >> 8) * (1.0f / 8388608.0f) - 1.0f;
-        v.filter_state = slew(v.filter_state, noise, v.filter);
-        if (part == Drone) {
-            const float drift = sine(v.drift);
-            sample = 0.60f * sine(v.phase) + v.mod * sine(v.phase2) + (0.10f + 0.20f * v.brightness) * v.filter_state;
-            advance(v.drift, 0.19f / rate_);
-            advance(v.phase, v.increment * (1.0f + 0.004f * drift));
-            advance(v.phase2, v.increment * (v.ratio - 0.006f * drift));
-        } else {
-            const float body = sine(v.phase);
-            if (v.key == 0) sample = body * 0.93f + 0.17f * v.filter_state;
-            else if (v.key == 1) sample = 0.39f * body + 0.60f * v.filter_state;
-            else sample = (noise - v.filter_state) * 0.67f;
-            advance(v.phase, v.increment * (1.0f + v.mod));
-            v.mod = audible(v.mod * v.mod_decay);
-        }
     }
-    v.last = sample * v.env;
+    v.last = sample * v.env * v.gain;
     const float output = v.last + v.fade;
     v.fade = audible(v.fade * steal_fade_);
     return output;
@@ -493,18 +507,21 @@ void AudioEngine::render(float* stereo, size_t frames) {
         Stereo dry{}, delay{}, room{};
         for (size_t p = 0; p < mix_.size(); ++p) {
             float sample = 0;
-            for (size_t j = kVoiceOffsets[p]; j < kVoiceOffsets[p + 1]; ++j)
-                sample += voice_sample(voices_[j], static_cast<Part>(p));
+            for (size_t j = p * kVoices; j < (p + 1) * kVoices; ++j)
+                if (Voice& v = voices_[j]; v.active) {
+                    const float raw = voice_sample(j);
+                    v.cut = slew(v.cut, v.own_cut < 0 ? mix_target_[p].cutoff : v.own_cut, slew_);
+                    v.cut_state = v.cut == 1 ? raw : audible(slew(v.cut_state, raw, v.cut));
+                    sample += v.cut_state;
+                }
             Mix& m = mix_[p];
             const Mix& target = mix_target_[p];
             m.gain[0] = slew(m.gain[0], target.gain[0], slew_);
             m.gain[1] = slew(m.gain[1], target.gain[1], slew_);
             m.delay = slew(m.delay, target.delay, slew_);
             m.reverb = slew(m.reverb, target.reverb, slew_);
-            m.cutoff = slew(m.cutoff, target.cutoff, slew_);
-            filter_state_[p] = m.cutoff == 1 ? sample : audible(slew(filter_state_[p], sample, m.cutoff));
-            const float l = filter_state_[p] * m.gain[0];
-            const float r = filter_state_[p] * m.gain[1];
+            const float l = sample * m.gain[0];
+            const float r = sample * m.gain[1];
             dry[0] += l;
             dry[1] += r;
             delay[0] += l * m.delay;

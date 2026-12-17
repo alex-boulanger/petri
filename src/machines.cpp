@@ -1,6 +1,6 @@
 #include "machines.hpp"
 
-namespace spore {
+namespace petri {
 namespace {
 
 // A SOURCE sending `value` in a color, filled or not as that color's default.
@@ -343,4 +343,4 @@ const Machine* find_machine(const std::vector<Machine>& all, const std::string& 
     return nullptr;
 }
 
-} // namespace spore
+} // namespace petri

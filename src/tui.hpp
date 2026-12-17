@@ -3,6 +3,6 @@
 #include "machines.hpp"
 #include "midi_out.hpp"
 
-namespace spore {
+namespace petri {
 int run_jam(const Machine& m, Transport& t);
 }

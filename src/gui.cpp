@@ -30,7 +30,7 @@
 #include <thread>
 #include <vector>
 
-namespace spore {
+namespace petri {
 namespace {
 
 constexpr int kW = 1024, kH = 768, kCell = 64, kBeat = 4;
@@ -655,22 +655,22 @@ const char* kControlLines[] = {
 };
 
 std::string world_path() {
-    if (const char* p = std::getenv("SPORE_WORLD")) return p;
-#ifdef SPORE_TARGET
+    if (const char* p = std::getenv("PETRI_WORLD")) return p;
+#ifdef PETRI_TARGET
     return "world.json"; // launch.sh runs from the Pak directory
 #else
     const char* home = std::getenv("HOME");
-    return std::string(home ? home : ".") + "/.spore-world.json";
+    return std::string(home ? home : ".") + "/.petri-world.json";
 #endif
 }
 
 std::string config_path() {
-    if (const char* p = std::getenv("SPORE_CONFIG")) return p;
-#ifdef SPORE_TARGET
-    return "spore.cfg"; // launch.sh runs from the Pak directory
+    if (const char* p = std::getenv("PETRI_CONFIG")) return p;
+#ifdef PETRI_TARGET
+    return "petri.cfg"; // launch.sh runs from the Pak directory
 #else
     const char* home = std::getenv("HOME");
-    return std::string(home ? home : ".") + "/.spore.cfg";
+    return std::string(home ? home : ".") + "/.petri.cfg";
 #endif
 }
 
@@ -717,12 +717,12 @@ public:
             std::fprintf(stderr, "SDL init: %s\n", SDL_GetError());
             return 1;
         }
-#ifdef SPORE_TARGET
+#ifdef PETRI_TARGET
         const Uint32 flags = SDL_WINDOW_FULLSCREEN_DESKTOP;
 #else
         const Uint32 flags = SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI;
 #endif
-        SDL_Window* window = SDL_CreateWindow("Spore", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, kW, kH, flags);
+        SDL_Window* window = SDL_CreateWindow("Petri", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, kW, kH, flags);
         if (!window) {
             std::fprintf(stderr, "SDL window: %s\n", SDL_GetError());
             SDL_Quit();
@@ -742,7 +742,7 @@ public:
         SDL_Joystick* joy = SDL_NumJoysticks() > 0 ? SDL_JoystickOpen(0) : nullptr;
         int ow = 0, oh = 0;
         SDL_GetRendererOutputSize(renderer, &ow, &oh);
-        std::printf("Spore %s\n", kVersion);
+        std::printf("Petri %s\n", kVersion);
         std::printf("SDL video=%s output=%dx%d joysticks=%d %s\n", SDL_GetCurrentVideoDriver(), ow, oh,
                     SDL_NumJoysticks(), joy ? SDL_JoystickName(joy) : "");
         std::fflush(stdout);
@@ -750,9 +750,9 @@ public:
         if (!midi_ && !silent_ && !audio_.open()) player_.pause("Audio unavailable: press START to retry");
         std::thread timing([this] { timing_loop(); });
         mirror_.start();
-        script(std::getenv("SPORE_KEYS"));
+        script(std::getenv("PETRI_KEYS"));
         Canvas canvas(renderer);
-        const char* frames_env = std::getenv("SPORE_SCREENSHOT_FRAMES");
+        const char* frames_env = std::getenv("PETRI_SCREENSHOT_FRAMES");
         const int shot_at = frames_env ? std::max(1, std::atoi(frames_env)) : 3;
         int frames = 0;
         while (!g_quit && !quit_) {
@@ -935,7 +935,7 @@ private:
                 if (std::strncmp(line, "theme=", 6) == 0 && palette_named(line + 6) >= 0) theme_ = palette_named(line + 6);
             std::fclose(f);
         }
-        if (const char* t = std::getenv("SPORE_THEME"))
+        if (const char* t = std::getenv("PETRI_THEME"))
             if (palette_named(t) >= 0) theme_ = palette_named(t);
     }
     void save_config() const {
@@ -946,7 +946,7 @@ private:
     }
 
     // ---- Input ----
-    // SPORE_KEYS="B,DOWN": press and release these buttons at startup (screenshots,
+    // PETRI_KEYS="B,DOWN": press and release these buttons at startup (screenshots,
     // smoke tests). "+Y"/"-Y" hold/release a button; WAIT lets the engine run 500 ms.
     void script(const char* keys) {
         if (!keys) return;
@@ -2829,7 +2829,7 @@ private:
             y += 56;
         }
         c.color(th().f_med);
-        c.text(box_x_ + 32, y, std::string("Spore ") + kVersion, kBody);
+        c.text(box_x_ + 32, y, std::string("Petri ") + kVersion, kBody);
     }
 
     static void save(SDL_Renderer* r, const char* path) {
@@ -2896,7 +2896,7 @@ int run_gui(const std::vector<Machine>& all, const std::string& name, Transport*
     for (size_t i = 0; i < all.size(); ++i)
         if (all[i].name == want) index = i;
     Gui gui(all, index, name.empty(), midi, silent);
-    return gui.run(std::getenv("SPORE_SCREENSHOT"));
+    return gui.run(std::getenv("PETRI_SCREENSHOT"));
 }
 
-} // namespace spore
+} // namespace petri

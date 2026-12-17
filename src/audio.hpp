@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace spore {
+namespace petri {
 
 // The clock thread publishes complete blocks of controls and triggers. The
 // audio callback owns all DSP state and consumes the queue at buffer boundaries.
@@ -130,4 +130,4 @@ private:
     float plate_input_ = 1, plate_input_target_ = 1; // 0 while frozen
 };
 
-} // namespace spore
+} // namespace petri

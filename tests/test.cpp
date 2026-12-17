@@ -1,4 +1,4 @@
-// Spore engine, scheduler and timing tests (PRD §7). Runs on host and Brick;
+// Petri engine, scheduler and timing tests (PRD §7). Runs on host and Brick;
 // golden trace hashes must match on both.
 
 #include "audio.hpp"
@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-using namespace spore;
+using namespace petri;
 
 static int failures = 0, checks = 0;
 #define CHECK(c)                                                                                   \

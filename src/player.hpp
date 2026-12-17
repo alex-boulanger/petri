@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <string>
 
-namespace spore {
+namespace petri {
 
 class AudioEngine;
 
@@ -59,4 +59,4 @@ private:
     TickResult last_;
 };
 
-} // namespace spore
+} // namespace petri

@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace spore {
+namespace petri {
 
 // One plucked or struck body: the STRING and MODAL engines (ADR 0009).
 // Small models of our own, in the spirit of Mutable Instruments' Rings.
@@ -45,4 +45,4 @@ private:
 
 float white(uint32_t& state); // -1 to 1
 
-} // namespace spore
+} // namespace petri

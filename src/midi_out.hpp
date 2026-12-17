@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace spore {
+namespace petri {
 
 class Transport {
 public:
@@ -34,7 +34,7 @@ public:
 };
 
 // Platform default: Brick = Mac bridge or ALSA USB host; macOS = CoreMIDI
-// virtual source "Spore"; elsewhere = printing mock.
+// virtual source "Petri"; elsewhere = printing mock.
 std::unique_ptr<Transport> make_transport();
 int midi_list();
 int midi_test(Transport& t);
@@ -71,4 +71,4 @@ private:
     bool failed_ = false;
 };
 
-} // namespace spore
+} // namespace petri

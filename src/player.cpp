@@ -3,7 +3,7 @@
 
 #include <algorithm>
 
-namespace spore {
+namespace petri {
 
 int64_t Player::tick_ns() const { return 15'000'000'000LL / sim_.world().bpm; }
 
@@ -124,4 +124,4 @@ int64_t Player::update(int64_t now) {
     return playing_ ? std::min(next_tick_, due) : due;
 }
 
-} // namespace spore
+} // namespace petri

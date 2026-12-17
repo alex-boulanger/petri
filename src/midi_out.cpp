@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <thread>
 
-namespace spore {
+namespace petri {
 
 bool MockTransport::write(const uint8_t* b, size_t n) {
     if (!up || fail_writes) {
@@ -121,4 +121,4 @@ int midi_test(Transport& t) {
     return started && stopped ? 0 : 1;
 }
 
-} // namespace spore
+} // namespace petri

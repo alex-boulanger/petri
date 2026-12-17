@@ -1,6 +1,6 @@
 #pragma once
 
-// Spore deterministic simulation (PRD §3). No I/O, no clocks, no allocation
+// Petri deterministic simulation (PRD §3). No I/O, no clocks, no allocation
 // growth beyond the grid size: identical inputs give identical outputs on
 // host and Brick.
 
@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace spore {
+namespace petri {
 
 enum Dir : uint8_t { N = 0, E = 1, S = 2, W = 3 };
 inline int opposite(int d) { return (d + 2) & 3; }
@@ -368,4 +368,4 @@ Color given_color(Op op, const Settings& s, int counter = 0);
 
 uint64_t trace_hash(uint64_t h, const TickResult& r);
 
-} // namespace spore
+} // namespace petri

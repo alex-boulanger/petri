@@ -1,6 +1,6 @@
 #!/bin/sh
 # Mac side of the MIDI bridge: forward the Brick's port 19876 and expose its
-# notes as the CoreMIDI source "Spore Brick". ADB_SERIAL is optional when
+# notes as the CoreMIDI source "Petri Brick". ADB_SERIAL is optional when
 # exactly one physical device is attached.
 set -eu
 . "$(dirname "$0")/adb-serial.sh"

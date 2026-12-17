@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace spore {
+namespace petri {
 namespace {
 
 constexpr float kTau = 6.28318530718f;
@@ -187,4 +187,4 @@ float Resonator::next(uint32_t& noise) {
     return out;
 }
 
-} // namespace spore
+} // namespace petri

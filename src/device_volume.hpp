@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace spore {
+namespace petri {
 
 // Returns the active NextUI volume as a percentage, or -1 for an invalid snapshot.
 int nextui_volume(const int32_t* words, size_t count);
@@ -19,7 +19,7 @@ public:
     int update(int64_t now_ms, bool shortcut_modifier);
 
 private:
-#ifdef SPORE_TARGET
+#ifdef PETRI_TARGET
     void find_devices();
     bool pressed();
     int read_level();
@@ -29,4 +29,4 @@ private:
 #endif
 };
 
-} // namespace spore
+} // namespace petri

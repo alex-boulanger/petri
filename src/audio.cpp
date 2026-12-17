@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace spore {
+namespace petri {
 namespace {
 
 constexpr float kTau = 6.28318530718f;
@@ -537,4 +537,4 @@ void AudioEngine::render(float* stereo, size_t frames) {
     }
 }
 
-} // namespace spore
+} // namespace petri

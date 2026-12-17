@@ -1,10 +1,16 @@
 # Changelog
 
-Notable changes to Spore. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). The current version is in [`VERSION`](VERSION).
+Notable changes to Petri. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). The current version is in [`VERSION`](VERSION).
 
 ## Unreleased
 
+## [0.2.0] - 2026-12-17
+
+The first public beta. Patches you make now should keep opening in later versions, but they may sound a little different.
+
 ### Added
+
+- A ready-made download, `Petri-0.2.0.zip`, and the MIT licence.
 
 - Four equal tracks that can each use any engine: FM, STRING, MODAL, CHORD or NOISE. CHORD plays whole chords in the scale from one NOTE, and NOISE is wind, rain and ticks ([ADR 0011](docs/adr/0011-tracks-and-engines.md)). New demos `chord` and `noise`. Patch format v15.
 - CYCLE, SPLASH and SORT give pulses colors in turn, at random, or send one color aside. BEAT fills evenly spread pulses and makes the rest outlines. Four demos show them. Patch format v14.
@@ -35,8 +41,9 @@ Notable changes to Spore. The format follows [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Spore is now called **Petri**. `make ship` renames the folder on the Brick and keeps your patches.
 - Every value is now one character, 0–9 then A–Z, in operators, pulses and the mixer. Arithmetic wraps past Z instead of going negative or saturating, PITCH climbs from the NOTE's octave, and 0 counts as 1 for counts and lengths. Older patches are converted but may play differently; the original autosave is kept beside it, e.g. as `world.json.v9`.
-- The README now introduces Spore to players. A new [guide](docs/GUIDE.md) covers a first patch, the buttons, mixing and saving, and the technical sections moved to [Developing Spore](docs/DEVELOPING.md).
+- The README now introduces Petri to players. A new [guide](docs/GUIDE.md) covers a first patch, the buttons, mixing and saving, and the technical sections moved to [Developing Petri](docs/DEVELOPING.md).
 - MIX, SOUND and FX are separate MENU entries. MIX and SOUND show a column per part with bars, flash a part's name when it plays, and use the same buttons everywhere: L1/R1 change page, L2/R2 choose the part (or the FX setting), Up/Down the row, Left/Right the value, A mutes, X solos. THEME, INFO STRIP and CONTROLS move to MENU → SETTINGS.
 - The CHORD block is gone: pick the CHORD engine for a NOTE's track. The TONE, PLUCK, DRONE and PERCUSSION parts are gone too. Old patches open with the closest engines, but drones and drums sound different, and chords no longer go out over MIDI.
 - PAINT keeps pulses filled or outlined as they were; its TRIG can still force either. Saved PAINTs keep their setting.
@@ -77,7 +84,7 @@ First playable build on the TrimUI Brick: you can place operators on a grid, wat
 - **MIDI out:**
   - Notes play on a timing thread separate from drawing, one tick per 16th note.
   - A late tick plays nothing rather than a burst, and notes are released cleanly on stop, reconnect and panic.
-  - Transports: the Mac bridge over the bottom USB-C (CoreMIDI source "Spore Brick"), USB MIDI devices on the rear port (ALSA), and CoreMIDI on the desktop.
+  - Transports: the Mac bridge over the bottom USB-C (CoreMIDI source "Petri Brick"), USB MIDI devices on the rear port (ALSA), and CoreMIDI on the desktop.
 - **Gamepad screen** (ADR 0001):
   - The grid fills the 1024×768 screen.
   - A popup beside the cursor places operators (A), B opens move or erase, X rotates, and holding Y with the D-pad jumps to the next beat point.
@@ -92,11 +99,11 @@ First playable build on the TrimUI Brick: you can place operators on a grid, wat
 - **Tools on the Mac:**
   - `make gui` opens the Brick screen on the Mac.
   - `make ship` installs the Pak over ADB.
-  - `make mirror` shows Spore's screen live in a Mac window.
+  - `make mirror` shows Petri's screen live in a Mac window.
   - `make screenshot` saves a PNG of the Brick's screen.
   - `make run-mac-bridge` starts the MIDI bridge.
-  - The terminal harness (`spore jam`) and deterministic note traces (`spore trace`) remain for debugging.
-- **Versioning:** the `VERSION` file, with the git commit added to untagged builds. `spore --version`, MENU → CONTROLS and `debug.log` all show it.
+  - The terminal harness (`petri jam`) and deterministic note traces (`petri trace`) remain for debugging.
+- **Versioning:** the `VERSION` file, with the git commit added to untagged builds. `petri --version`, MENU → CONTROLS and `debug.log` all show it.
 - **Docs:** the PRD (v0.5) and ADR 0001 for the gamepad UI.
 
 ### Removed

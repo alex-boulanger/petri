@@ -1,4 +1,4 @@
-// Mac viewer for Spore's live screen mirror (`make mirror`). Connects to
+// Mac viewer for Petri's live screen mirror (`make mirror`). Connects to
 // 127.0.0.1:19877 (forwarded to the Brick by adb), decodes the row-diff RGB
 // run frames described in src/mirror.hpp and shows them in a window.
 // Reconnects automatically; Esc or closing the window quits.
@@ -29,7 +29,7 @@ static int connect_mirror(int port) {
         close(fd);
         return -1;
     }
-    // A forwarded adb port accepts and then closes at once if Spore isn't
+    // A forwarded adb port accepts and then closes at once if Petri isn't
     // listening; the read loop notices that and we retry.
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     return fd;
@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    SDL_Window* win = SDL_CreateWindow("Spore mirror: waiting for Spore", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+    SDL_Window* win = SDL_CreateWindow("Petri mirror: waiting for Petri", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                        1024, 768, SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     SDL_Renderer* ren = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_PRESENTVSYNC) : NULL;
     if (!ren) {
@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
     int fd = -1, frames = 0;
     Uint32 next_try = 0, fps_at = SDL_GetTicks();
     int running = 1, dirty = 0;
-    printf("Spore mirror: connecting to 127.0.0.1:%d (Ctrl-C or Esc to quit)\n", port);
+    printf("Petri mirror: connecting to 127.0.0.1:%d (Ctrl-C or Esc to quit)\n", port);
     while (running) {
         SDL_Event e;
         while (SDL_PollEvent(&e))
@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
                 if (k == 0 || (k < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
                     close(fd);
                     fd = -1;
-                    SDL_SetWindowTitle(win, "Spore mirror: waiting for Spore");
+                    SDL_SetWindowTitle(win, "Petri mirror: waiting for Petri");
                     break;
                 }
                 if (k < 0) break;
@@ -166,7 +166,7 @@ int main(int argc, char** argv) {
         if (SDL_GetTicks() - fps_at >= 1000) {
             if (fd >= 0) {
                 char title[96];
-                snprintf(title, sizeof(title), "Spore mirror: %dx%d, %d fps", w, h, frames);
+                snprintf(title, sizeof(title), "Petri mirror: %dx%d, %d fps", w, h, frames);
                 SDL_SetWindowTitle(win, title);
             }
             frames = 0;

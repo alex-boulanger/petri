@@ -1,6 +1,6 @@
 # ADR 0001: Gamepad UI — full-screen grid, popups, single buttons, light theme
 
-- **Status:** Revision 2 accepted (2026-11-29). Its button mapping, port markers, and rotation details were superseded on 2026-11-30 by the current [PRD](../SPORE-PRD.md) and [glossary](../../GLOSSARY.md). Owner validation on the Brick is pending.
+- **Status:** Revision 2 accepted (2026-11-29). Its button mapping, port markers, and rotation details were superseded on 2026-11-30 by the current [PRD](../PETRI-PRD.md) and [glossary](../../GLOSSARY.md). Owner validation on the Brick is pending.
 - **Date:** 2026-11-29 (rev 1 and rev 2)
 - **Supersedes:** PRD §5 input table, chord rules and presentation paragraphs
 - **Scope:** on-device screen only. The tick contract (PRD §3, §4) is unchanged; §8 lists two small engine additions.
@@ -167,7 +167,7 @@ Contrast rules, checked for every palette:
 | `b_inv` on `background` and `b_low` | 3:1 (frames and fills) |
 | `f_low` on `background` | ≥ 1.8:1 (visible structure, not text) |
 
-Four curated palettes ship, two light and two dark, after ORCA's approach: a strong neutral base for operators and text, plus two vivid hues. `f_med` is the **signal hue** (pulses, trails and routes), and `b_inv` is a contrasting **accent** for sound and attention, so a moving pulse and a sounding note never look alike. You pick one under **THEME** in the main menu, and the choice is saved in `spore.cfg`. There are no user theme files.
+Four curated palettes ship, two light and two dark, after ORCA's approach: a strong neutral base for operators and text, plus two vivid hues. `f_med` is the **signal hue** (pulses, trails and routes), and `b_inv` is a contrasting **accent** for sound and attention, so a moving pulse and a sounding note never look alike. You pick one under **THEME** in the main menu, and the choice is saved in `petri.cfg`. There are no user theme files.
 
 | Slot | **PAPER** (light, default) | **SUN** (light, daylight) | **NIGHT** (dark) | **VOLT** (dark) |
 |---|---|---|---|---|
@@ -224,7 +224,7 @@ Shape still carries meaning; colour only reinforces it:
 - One small engine addition, both outside the deterministic trace hash, so `7e0e9b2ddd4839bc` stays:
   1. `Runtime` records the last tick an operator handled a pulse, and the last note an OUTPUT sent, for §6.4–6.5.
 - PRD §5 and the README button tables get updated once rev 2 is accepted.
-- Every change is reviewed from desktop screenshots (`SPORE_KEYS`, `SPORE_SCREENSHOT`, `SPORE_THEME`) in all four palettes before it ships.
+- Every change is reviewed from desktop screenshots (`PETRI_KEYS`, `PETRI_SCREENSHOT`, `PETRI_THEME`) in all four palettes before it ships.
 
 ## Validation
 
@@ -264,4 +264,4 @@ The owner's mid-term goal is a larger grid. This ADR keeps 64 px cells as the le
 ## Implementation notes
 
 - An unmapped gamepad button shows a toast with its raw number and is logged to `debug.log`.
-- `SPORE_KEYS="B,DOWN"` presses buttons at startup, `SPORE_SCREENSHOT=out.bmp` saves a frame, and `SPORE_THEME=night` (or `paper`, `sun`, `volt`) forces a palette.
+- `PETRI_KEYS="B,DOWN"` presses buttons at startup, `PETRI_SCREENSHOT=out.bmp` saves a frame, and `PETRI_THEME=night` (or `paper`, `sun`, `volt`) forces a palette.

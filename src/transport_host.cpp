@@ -8,15 +8,15 @@
 #include <CoreMIDI/CoreMIDI.h>
 #include <mach/mach_time.h>
 
-namespace spore {
+namespace petri {
 namespace {
-// Publishes a virtual CoreMIDI source named "Spore" (select it as a MIDI
+// Publishes a virtual CoreMIDI source named "Petri" (select it as a MIDI
 // input in Live, Logic, MIDI Monitor, ...). Same mechanism as the Mac bridge.
 class CoreMidiTransport : public Transport {
 public:
     CoreMidiTransport() {
-        OSStatus s = MIDIClientCreate(CFSTR("Spore"), nullptr, nullptr, &client_);
-        if (s == noErr) s = MIDISourceCreate(client_, CFSTR("Spore"), &source_);
+        OSStatus s = MIDIClientCreate(CFSTR("Petri"), nullptr, nullptr, &client_);
+        if (s == noErr) s = MIDISourceCreate(client_, CFSTR("Petri"), &source_);
         if (s != noErr) std::fprintf(stderr, "CoreMIDI: could not create source (%d)\n", static_cast<int>(s));
         ok_ = s == noErr;
     }
@@ -36,7 +36,7 @@ public:
         }
         return true;
     }
-    std::string name() const override { return "CoreMIDI Spore"; }
+    std::string name() const override { return "CoreMIDI Petri"; }
 
 private:
     MIDIClientRef client_ = 0;
@@ -48,14 +48,14 @@ private:
 std::unique_ptr<Transport> make_transport() { return std::make_unique<CoreMidiTransport>(); }
 
 int midi_list() {
-    std::puts("CoreMIDI virtual source: Spore (exists while spore runs)");
+    std::puts("CoreMIDI virtual source: Petri (exists while petri runs)");
     const ItemCount n = MIDIGetNumberOfDestinations();
     std::printf("%lu CoreMIDI destination(s) visible on this Mac\n", static_cast<unsigned long>(n));
     return 0;
 }
-} // namespace spore
+} // namespace petri
 #else
-namespace spore {
+namespace petri {
 std::unique_ptr<Transport> make_transport() {
     auto t = std::make_unique<MockTransport>();
     t->echo = true;
@@ -65,5 +65,5 @@ int midi_list() {
     std::puts("Mock MIDI: no hardware endpoints on this host build");
     return 0;
 }
-} // namespace spore
+} // namespace petri
 #endif

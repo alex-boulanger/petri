@@ -11,18 +11,18 @@
 #include <string>
 #include <vector>
 
-using namespace spore;
+using namespace petri;
 
 namespace {
 
 void usage() {
-    std::printf("spore %s\n", kVersion);
-    std::puts("usage: spore gui [machine] [--midi | --mock]   standalone gamepad groovebox (default on the Brick)\n"
-              "       spore jam [machine] [--mock]      terminal keyboard harness (default on desktop)\n"
-              "       spore trace <machine> [ticks]      print deterministic note trace\n"
-              "       spore machines                    list reference machines\n"
-              "       spore --midi-list | --midi-test   MIDI output diagnostics\n"
-              "       spore --version                    print the version");
+    std::printf("petri %s\n", kVersion);
+    std::puts("usage: petri gui [machine] [--midi | --mock]   standalone gamepad groovebox (default on the Brick)\n"
+              "       petri jam [machine] [--mock]      terminal keyboard harness (default on desktop)\n"
+              "       petri trace <machine> [ticks]      print deterministic note trace\n"
+              "       petri machines                    list reference machines\n"
+              "       petri --midi-list | --midi-test   MIDI output diagnostics\n"
+              "       petri --version                    print the version");
 }
 
 const char* kRoot[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
@@ -64,14 +64,14 @@ int main(int argc, char** argv) {
         if (a == "--mock") mock = true;
         else if (a == "--midi") midi = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
-        else if (a == "-v" || a == "--version") { std::printf("spore %s\n", kVersion); return 0; }
+        else if (a == "-v" || a == "--version") { std::printf("petri %s\n", kVersion); return 0; }
         else if (a == "--midi-list") return midi_list();
         else if (a == "--midi-test") {
             auto t = make_transport();
             return midi_test(*t);
         } else args.push_back(a);
     }
-#ifdef SPORE_TARGET
+#ifdef PETRI_TARGET
     std::string cmd = "gui";
 #else
     std::string cmd = "jam";

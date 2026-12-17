@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace spore {
+namespace petri {
 namespace {
 
 // sin(2 pi phase) within 0.1%, for a phase from -1 to 2.
@@ -102,4 +102,4 @@ float NoiseVoice::next(uint32_t& noise) {
     return filters_[0].next(x) + 0.6f * filters_[1].next(x) + 1e-18f;
 }
 
-} // namespace spore
+} // namespace petri

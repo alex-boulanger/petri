@@ -2,7 +2,7 @@
 
 // 5x7 bitmap font: 35 chars per glyph, row-major, 1 = ink.
 
-namespace spore {
+namespace petri {
 
 inline const char* glyph(char c) {
     switch (c) {
@@ -93,4 +93,4 @@ inline const char* glyph(char c) {
     }
 }
 
-} // namespace spore
+} // namespace petri

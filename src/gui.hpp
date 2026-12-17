@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace spore {
+namespace petri {
 // An empty name restores the autosave or opens the ambient factory patch.
 int run_gui(const std::vector<Machine>& all, const std::string& name, Transport* midi, bool silent = false);
 }

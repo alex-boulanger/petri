@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-namespace spore {
+namespace petri {
 namespace {
 
 volatile std::sig_atomic_t g_quit = 0;
@@ -416,7 +416,7 @@ private:
     void render() {
         const World& w = sim_.world();
         std::string out = "\x1b[H";
-        out += "\x1b[38;5;214mSPORE\x1b[0m  " + machine_.name + "\x1b[K\r\n";
+        out += "\x1b[38;5;214mPETRI\x1b[0m  " + machine_.name + "\x1b[K\r\n";
         for (int y = 0; y < w.height; ++y) {
             for (int x = 0; x < w.width; ++x) out += glyph_for(x, y);
             out += "\x1b[K\r\n";
@@ -459,4 +459,4 @@ private:
 
 int run_jam(const Machine& m, Transport& t) { return Jam(m, t).run(); }
 
-} // namespace spore
+} // namespace petri

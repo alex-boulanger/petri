@@ -1,6 +1,6 @@
 #pragma once
 
-// Live screen mirror (`make mirror`). Spore listens on 127.0.0.1:19877 (reached
+// Live screen mirror (`make mirror`). Petri listens on 127.0.0.1:19877 (reached
 // from the Mac through `adb forward`). While a viewer is connected, the UI
 // thread reads back a frame at most every 40 ms, encodes the rows that changed
 // as RGB runs, and hands it to a sender thread. The timing thread is never
@@ -21,7 +21,7 @@
 #include <thread>
 #include <vector>
 
-namespace spore {
+namespace petri {
 
 constexpr uint16_t kMirrorPort = 19877;
 
@@ -51,4 +51,4 @@ private:
     int64_t last_ns_ = 0;
 };
 
-} // namespace spore
+} // namespace petri

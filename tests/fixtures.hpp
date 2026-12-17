@@ -5,7 +5,7 @@
 
 #include "machines.hpp"
 
-namespace spore {
+namespace petri {
 namespace fixtures_detail {
 
 // Rectangular feedback loop: each TURN sends whatever reaches it around the
@@ -201,4 +201,4 @@ inline std::vector<Machine> fixtures() {
     return {starter(), pulse(), melody(), selfmod(), echo(), feedback(), ambient(), stress(), crossing(), chords()};
 }
 
-} // namespace spore
+} // namespace petri

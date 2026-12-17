@@ -9,7 +9,7 @@
 
 #include <string>
 
-namespace spore {
+namespace petri {
 
 constexpr int kWorldFormatVersion = 15; // 2: pulse options, 3: NOTE parts and sound, 4: mixer, 5: CHORD, 6: MEET, SWITCH,
                                         // 7: SOURCE emit, NUDGE, 8: DRUNK,
@@ -33,4 +33,4 @@ bool load_world(const std::string& path, World& out, std::string& err, int* vers
 constexpr int kSlotCount = 8;
 std::string slot_path(const std::string& autosave, int slot); // slot 0..7
 
-} // namespace spore
+} // namespace petri

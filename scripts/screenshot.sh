@@ -1,5 +1,5 @@
 #!/bin/sh
-# Save what the Brick's screen shows right now (Spore or NextUI) as a PNG on
+# Save what the Brick's screen shows right now (Petri or NextUI) as a PNG on
 # the Mac. Reads the visible page of /dev/fb0 over ADB. ADB_SERIAL is optional
 # when exactly one physical device is attached; OUT sets the file name.
 set -eu
@@ -24,8 +24,8 @@ RAW=build/screenshots/.last.raw
 BMP=build/screenshots/.last.bmp
 
 # Copy the visible page to the device's /tmp, then pull it (adb exec-out isn't supported).
-adb_ shell "dd if=/dev/fb0 of=/tmp/spore-shot.raw bs=$STRIDE skip=$YOFF count=$H 2>/dev/null"
-adb_ pull /tmp/spore-shot.raw "$RAW" >/dev/null
+adb_ shell "dd if=/dev/fb0 of=/tmp/petri-shot.raw bs=$STRIDE skip=$YOFF count=$H 2>/dev/null"
+adb_ pull /tmp/petri-shot.raw "$RAW" >/dev/null
 python3 -I scripts/fb2png.py "$RAW" "$W" "$H" "$STRIDE" "$BMP"
 sips -s format png "$BMP" --out "$OUT" >/dev/null
 echo "Saved $OUT (${W}x${H})"

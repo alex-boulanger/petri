@@ -86,7 +86,7 @@ All text is at kBody or larger.
 
 ## Consequences
 
-- **CPU, host:** a micro-benchmark rendering twelve voices with every effect at full takes under 0.4% of real time on an Apple-silicon Mac, about the same with or without effects. The Brick's Cortex-A53 is much slower. The README's `SPORE_AUDIO_PROFILE=1 … gui stress` run is the real check, and it has not been done yet.
+- **CPU, host:** a micro-benchmark rendering twelve voices with every effect at full takes under 0.4% of real time on an Apple-silicon Mac, about the same with or without effects. The Brick's Cortex-A53 is much slower. The README's `PETRI_AUDIO_PROFILE=1 … gui stress` run is the real check, and it has not been done yet.
 - **Memory:** the delay buffer grows from 1.1 s to 3 s of stereo float, about 1.2 MB at 48 kHz.
 - **Sound of old patches:** old patches sound different by design: longer reverb, echoes that bounce, no output curve. Their notes and their CONTROL targets are kept.
 - **Tests:**

@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-namespace spore {
+namespace petri {
 
 // The CHORD and NOISE engines (ADR 0011), one object per voice. Small models
 // of our own. All macros are 0-1. start() may run in the audio callback.
@@ -47,4 +47,4 @@ private:
     int until_tune_ = 0;
 };
 
-} // namespace spore
+} // namespace petri

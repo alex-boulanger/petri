@@ -1,4 +1,4 @@
-# Spore guide
+# Petri guide
 
 - [The idea](#the-idea)
 - [Your first patch](#your-first-patch)
@@ -11,7 +11,7 @@
 
 ## The idea
 
-Spore has three ingredients:
+Petri has three ingredients:
 
 - **Blocks** sit on the grid. Each does one small job.
 - **Pulses** travel from block to block, one square at a time, in time with the music.
@@ -21,7 +21,7 @@ A grid full of blocks is called a **patch**. There's no wrong way to build one: 
 
 ## Your first patch
 
-This starts from the patch you see the first time you open Spore. To get it back later, open **MENU → PATCHES**, press **R1** for the demos, and load **first**.
+This starts from the patch you see the first time you open Petri. To get it back later, open **MENU → PATCHES**, press **R1** for the demos, and load **first**.
 
 **1. Press play.** Press the **right** button below the screen. The block on the left, a SOURCE, sends out pulses. The NOTE block plays each time one arrives, always the same note.
 
@@ -47,7 +47,7 @@ DRUNK wanders: it changes each pulse's number by a small random step. Now the me
 
 ## Values
 
-Every value in Spore is one character: **0 to 9, then A to Z**. 0 is the least and Z is the most. After Z it starts again at 0, so adding 1 to Z gives 0, and adding Z is the same as taking 1 away.
+Every value in Petri is one character: **0 to 9, then A to Z**. 0 is the least and Z is the most. After Z it starts again at 0, so adding 1 to Z gives 0, and adding Z is the same as taking 1 away.
 
 ### What a pulse does
 
@@ -207,15 +207,15 @@ The main menu also has the speed (TEMPO), note length (GATE), and key (ROOT and 
 
 To start from an empty grid, choose **MENU → NEW PATCH**. It also resets the speed, key and mixer.
 
-Spore saves your current patch by itself and brings it back next time.
+Petri saves your current patch by itself and brings it back next time.
 
-To keep several, open **MENU → PATCHES**. There are eight slots, each showing a small map of its patch. **A** loads, **X** saves and **Y** erases. If that would lose something, Spore asks you to press again.
+To keep several, open **MENU → PATCHES**. There are eight slots, each showing a small map of its patch. **A** loads, **X** saves and **Y** erases. If that would lose something, Petri asks you to press again.
 
 Changes you make after saving don't go into the slot until you save again.
 
 ## The blocks
 
-They're grouped by what they're for. The list in Spore shows a short description of each one.
+They're grouped by what they're for. The list in Petri shows a short description of each one.
 
 | Row | What it's for | Start with |
 |---|---|---|

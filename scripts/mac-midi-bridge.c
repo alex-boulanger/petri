@@ -42,14 +42,14 @@ int main(void) {
     signal(SIGTERM, stop);
     MIDIClientRef client = 0;
     MIDIEndpointRef source = 0;
-    OSStatus status = MIDIClientCreate(CFSTR("Spore bridge"), NULL, NULL, &client);
-    if (status == noErr) status = MIDISourceCreate(client, CFSTR("Spore Brick"), &source);
+    OSStatus status = MIDIClientCreate(CFSTR("Petri bridge"), NULL, NULL, &client);
+    if (status == noErr) status = MIDISourceCreate(client, CFSTR("Petri Brick"), &source);
     if (status != noErr) {
         fprintf(stderr, "Could not create CoreMIDI source: %d\n", (int)status);
         if (client) MIDIClientDispose(client);
         return 1;
     }
-    puts("CoreMIDI source Spore Brick ready; waiting for Pak");
+    puts("CoreMIDI source Petri Brick ready; waiting for Pak");
     fflush(stdout);
     while (running) {
         int fd = connect_brick();

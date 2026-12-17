@@ -9,7 +9,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-namespace spore {
+namespace petri {
 namespace {
 
 int64_t now_ns() {
@@ -168,4 +168,4 @@ void Mirror::run() {
     close(server);
 }
 
-} // namespace spore
+} // namespace petri

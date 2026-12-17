@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace spore {
+namespace petri {
 
 namespace {
 const OpInfo kInfo[kOpCount] = {
@@ -1005,4 +1005,4 @@ uint64_t trace_hash(uint64_t h, const TickResult& r) {
     return h;
 }
 
-} // namespace spore
+} // namespace petri

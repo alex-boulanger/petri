@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace spore {
+namespace petri {
 
 struct Machine {
     std::string name, about;
@@ -20,4 +20,4 @@ struct Machine {
 std::vector<Machine> machines();
 const Machine* find_machine(const std::vector<Machine>& all, const std::string& name);
 
-} // namespace spore
+} // namespace petri

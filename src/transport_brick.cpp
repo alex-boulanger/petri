@@ -20,7 +20,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-namespace spore {
+namespace petri {
 namespace {
 constexpr uint16_t kBridgePort = 19876;
 
@@ -192,4 +192,4 @@ int midi_list() {
     return count ? 0 : 1;
 }
 
-} // namespace spore
+} // namespace petri

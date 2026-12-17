@@ -8,7 +8,7 @@
 #include <unistd.h>
 #include <vector>
 
-namespace spore {
+namespace petri {
 namespace {
 
 const char kDirName[4] = {'N', 'E', 'S', 'W'};
@@ -669,4 +669,4 @@ std::string slot_path(const std::string& autosave, int slot) {
     return (has_ext ? autosave.substr(0, autosave.size() - ext.size()) : autosave) + tag;
 }
 
-} // namespace spore
+} // namespace petri

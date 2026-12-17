@@ -2,7 +2,7 @@
 
 #include <array>
 
-#ifdef SPORE_TARGET
+#ifdef PETRI_TARGET
 #include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
@@ -15,7 +15,7 @@
 #include <string>
 #endif
 
-namespace spore {
+namespace petri {
 namespace {
 
 // NextUI tg5040 SettingsV10/V11 share the volume fields. V11 appends display calibration.
@@ -33,7 +33,7 @@ int nextui_volume(const int32_t* words, size_t count) {
     return level >= 0 && level <= 20 ? level * 5 : -1;
 }
 
-#ifdef SPORE_TARGET
+#ifdef PETRI_TARGET
 namespace {
 
 bool volume_keys(int fd) {
@@ -136,4 +136,4 @@ int DeviceVolume::update(int64_t, bool) { return -1; }
 
 #endif
 
-} // namespace spore
+} // namespace petri

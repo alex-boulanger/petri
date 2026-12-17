@@ -5,7 +5,7 @@
 #include <cstring>
 #include <numeric>
 
-namespace spore {
+namespace petri {
 
 bool AudioDevice::open() {
     if (ready()) return true;
@@ -13,7 +13,7 @@ bool AudioDevice::open() {
         std::fprintf(stderr, "SDL audio init: %s\n", SDL_GetError());
         return false;
     }
-    const char* buffer = std::getenv("SPORE_AUDIO_BUFFER");
+    const char* buffer = std::getenv("PETRI_AUDIO_BUFFER");
     SDL_AudioSpec want{}, actual{};
     want.freq = 48000;
     want.format = AUDIO_F32SYS;
@@ -26,7 +26,7 @@ bool AudioDevice::open() {
         std::fprintf(stderr, "SDL audio open: %s\n", SDL_GetError());
         return false;
     }
-    const char* profile = std::getenv("SPORE_AUDIO_PROFILE");
+    const char* profile = std::getenv("PETRI_AUDIO_PROFILE");
     profile_ = profile && std::strcmp(profile, "1") == 0;
     counter_hz_ = SDL_GetPerformanceFrequency();
     last_start_ = long_gaps_ = over_budget_ = 0;
@@ -68,4 +68,4 @@ void AudioDevice::callback(void* data, Uint8* stream, int length) {
     device.last_start_ = start;
 }
 
-} // namespace spore
+} // namespace petri

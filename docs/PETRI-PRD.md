@@ -1,15 +1,15 @@
-# Spore — Product Requirements Document
+# Petri — Product Requirements Document
 
 **Version:** 0.5 · First playable POC  
 **Target:** TrimUI Brick / NextUI · MIDI-first  
 **Status:** Implementation proposal; hardware and musical gates require owner validation. See §9 for the amendment log.  
-**Name:** Spore is an internal working title only. Choose and check a distinct public name before release (MYCELIUM is a candidate, not a cleared name).
+**Name:** Petri is an internal working title only. Choose and check a distinct public name before release (MYCELIUM is a candidate, not a cleared name).
 
 ## 1. Product and validation goal
 
-Spore is a gamepad-native spatial dataflow instrument. Build musical machines by placing operators on a grid; moving pulses carry integer values, interact with operators and produce MIDI. Machines can reconfigure other machines while playing.
+Petri is a gamepad-native spatial dataflow instrument. Build musical machines by placing operators on a grid; moving pulses carry integer values, interact with operators and produce MIDI. Machines can reconfigure other machines while playing.
 
-Closest prior art: [Arcologies](https://northern-information.github.io/arcologies-docs/) (stationary cells, moving signals, ports). [ORCA](https://github.com/hundredrabbits/Orca) and [Teletype](https://monome.org/docs/teletype/) inspire arithmetic and composable control. Spore's proposed distinction is integer-valued moving pulses, spatial arithmetic and live parameter modulation on an inexpensive gamepad handheld. The POC is a dataflow instrument, not an artificial-life simulation.
+Closest prior art: [Arcologies](https://northern-information.github.io/arcologies-docs/) (stationary cells, moving signals, ports). [ORCA](https://github.com/hundredrabbits/Orca) and [Teletype](https://monome.org/docs/teletype/) inspire arithmetic and composable control. Petri's proposed distinction is integer-valued moving pulses, spatial arithmetic and live parameter modulation on an inexpensive gamepad handheld. The POC is a dataflow instrument, not an artificial-life simulation.
 
 **Core loop:** place → connect through space → listen → perturb → refine. No typing, tracks, piano roll or synth editor.
 
@@ -116,7 +116,7 @@ No two-button chords for edits. Erase takes B, A. Move takes A, A on an occupied
 
 One versioned local JSON world: `format_version`, dimensions, authored cells (type, mounting, parameters, output octave), BPM, gate, root, scale and seed. Do not save MIDI device, transient pulses, counters, PRNG position or modulated runtime values. Save atomically (temporary file + rename); validate all fields and version before replacing current world. Failed load retains current world. Device/clock preference separate from world.
 
-**Current state (v0.5):** autosave only, no named slots. The world is written to `world.json` in the Pak folder about 1 s after the last edit and on exit, from the UI thread, and restored on the next launch. A file that fails validation is renamed to `world.json.bad` and the app starts from the `pulse` machine. The palette choice lives in `spore.cfg`, separate from the world.
+**Current state (v0.5):** autosave only, no named slots. The world is written to `world.json` in the Pak folder about 1 s after the last edit and on exit, from the UI thread, and restored on the next launch. A file that fails validation is renamed to `world.json.bad` and the app starts from the `pulse` machine. The palette choice lives in `petri.cfg`, separate from the world.
 
 C++17, SDL2 bitmap renderer, ALSA RawMIDI and Mac bridge on Brick. No kernel changes. Independent deterministic simulation, monotonic absolute-deadline scheduler, backend interface for desktop/Brick/mock MIDI. Rendering never drives time.
 

@@ -4,7 +4,7 @@
 
 #include <SDL.h>
 
-namespace spore {
+namespace petri {
 
 class AudioDevice {
 public:
@@ -24,4 +24,4 @@ private:
     std::array<uint64_t, 21> histogram_{};
 };
 
-} // namespace spore
+} // namespace petri
